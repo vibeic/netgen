@@ -1780,9 +1780,24 @@ _netgen_ports(ClientData clientData,
    int result;
    struct nlist *np;
    int filenum = -1;
+   int doquiet = 0;		/* vibeic fork: count-only mode */
 
-   if (objc != 2) {
-      Tcl_WrongNumArgs(interp, 1, objv, "valid_cellname");
+   /* vibeic fork: accept an optional "-count"/"-quiet" flag so a caller can  */
+   /* obtain the port count of a cell without printing every port name.  The  */
+   /* command now always sets the Tcl result to the integer port count, which */
+   /* the lvs proc uses to detect a portless (anchorless) top cell.  Existing */
+   /* single-argument callers keep the original per-port print behaviour.     */
+   if (objc == 3) {
+      char *opt = Tcl_GetString(objv[2]);
+      if (!strcmp(opt, "-count") || !strcmp(opt, "-quiet"))
+	 doquiet = 1;
+      else {
+	 Tcl_WrongNumArgs(interp, 1, objv, "valid_cellname [-count]");
+	 return TCL_ERROR;
+      }
+   }
+   else if (objc != 2) {
+      Tcl_WrongNumArgs(interp, 1, objv, "valid_cellname [-count]");
       return TCL_ERROR;
    }
 
@@ -1790,7 +1805,21 @@ _netgen_ports(ClientData clientData,
    if (result != TCL_OK) return result;
    repstr = np->name;
 
-   PrintPortsInCell(repstr, filenum);
+   if (!doquiet)
+      PrintPortsInCell(repstr, filenum);
+
+   /* vibeic fork: report the number of *genuine* (non-proxy) ports.  netgen  */
+   /* synthesises a single PROXY "(no pins)" port for a subcircuit declared   */
+   /* with an empty port list, so a raw NumberOfPorts() would return 1 for a  */
+   /* portless cell.  Counting only non-proxy ports returns 0 for a portless  */
+   /* top cell, which is exactly the anchorless case the lvs proc must catch. */
+   {
+      struct objlist *ob;
+      int nports = 0;
+      for (ob = np->cell; ob != NULL; ob = ob->next)
+	 if (IsNonProxyPort(ob)) nports++;
+      Tcl_SetObjResult(interp, Tcl_NewIntObj(nports));
+   }
    return TCL_OK;
 }
 

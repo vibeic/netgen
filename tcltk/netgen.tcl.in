@@ -701,6 +701,17 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
          set endval [netgen::compare hierarchical]
       }
    }
+   # vibeic fork: detect a portless (anchorless) top cell.  A top-level
+   # extracted .subckt with zero ports gives netgen nothing to seed the
+   # comparison with, yet a naive read can still report "match uniquely" ---
+   # a vacuous false-PASS that is more dangerous than a fail.  Count the ports
+   # of both top cells quietly; zero on either side forces an explicit
+   # non-match verdict below.
+   set portless 0
+   if {[catch {set nports1 [netgen::ports "$fnum1 $cell1" -count]}]} {set nports1 -1}
+   if {[catch {set nports2 [netgen::ports "$fnum2 $cell2" -count]}]} {set nports2 -1}
+   if {($nports1 == 0) || ($nports2 == 0)} {set portless 1}
+
    netgen::log echo on
    netgen::log put "\nFinal result: "
    if {$pinMismatch || $childMismatch} {
@@ -710,6 +721,16 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       if {$pinMismatch} {
 	 netgen::log put "Top level cell failed pin matching.\n"
       }
+   } elseif {$portless} {
+      # vibeic fork: portless top cell -> cannot be trusted as a match.
+      netgen::log put "Circuits do NOT match uniquely (top-level cell has no\
+ ports; nothing to anchor the comparison -- result is not trustworthy).\n"
+   } elseif {$properr != {}} {
+      # vibeic fork: a transistor/device property error is an authoritative
+      # mismatch.  The Final result line itself must read "do NOT match"
+      # rather than a bare "match uniquely" that a naive parser scores as PASS.
+      netgen::log put "Circuits do NOT match uniquely (property errors\
+ present -- see below).\n"
    } else {
       verify only
    }
