@@ -7920,7 +7920,11 @@ int MatchPins(struct nlist *tc1, struct nlist *tc2, int dolist)
 	    /* to do this;  this method makes excessive calls to	*/
 	    /* matchfunc().						*/
 
-	    if ((tc1->flags & CELL_PLACEHOLDER) || (tc2->flags && CELL_PLACEHOLDER)) {
+	    /* vibeic fork: fixed typo -- was "tc2->flags && CELL_PLACEHOLDER"
+	     * (logical-and, always true when tc2 has any flag) instead of the
+	     * intended bitwise "tc2->flags & CELL_PLACEHOLDER".  Restricts the
+	     * black-box array-pin name reconciliation to actual placeholders.  */
+	    if ((tc1->flags & CELL_PLACEHOLDER) || (tc2->flags & CELL_PLACEHOLDER)) {
 		aptr1 = get_array_delimiter(name1, &delim1);
 		aptr2 = get_array_delimiter(name2, &delim2);
 
@@ -8130,6 +8134,32 @@ int MatchPins(struct nlist *tc1, struct nlist *tc2, int dolist)
       if (bangptr1) *bangptr1 = '!';
    }
    FREE(correspond);
+
+   /* vibeic fork: black-box leaf-cell positional pin fallback.  When one of
+    * the two cells is a placeholder -- a .subckt that is fully defined on one
+    * side but only *instanced* (by name + pin-count) on the other -- the stub
+    * carries only positional pins, so connectivity- and name-based matching
+    * above can leave the placeholder's pins uncovered ("no matching pin"),
+    * failing an otherwise-fine leaf.  A placeholder has no internal netlist to
+    * verify, so a black box is trusted by name + pin-count: when exactly the
+    * port COUNTS agree, pair any still-uncovered ports by position (pin i <->
+    * pin i).  This is strictly opt-in (fires only for CELL_PLACEHOLDER cells)
+    * and cannot mask an internal-logic mismatch, because a black box has no
+    * internal logic to compare.  A differing pin count is left to fail. */
+   if ((tc1->flags & CELL_PLACEHOLDER) || (tc2->flags & CELL_PLACEHOLDER)) {
+      int n2 = 0;
+      for (ob2 = tc2->cell; (ob2 != NULL) && IsPort(ob2); ob2 = ob2->next) n2++;
+      if (n2 == numorig) {
+	 i = 0;
+	 for (ob2 = tc2->cell; (ob2 != NULL) && IsPort(ob2); ob2 = ob2->next, i++) {
+	    if ((i < numorig) && (*(cover + i) == (char)0) &&
+			(ob2->model.port == -1)) {
+	       ob2->model.port = i;		/* pair tc2 pin i with tc1 pin i */
+	       *(cover + i) = (char)1;
+	    }
+	 }
+      }
+   }
 
    /* Find the end of the pin list in tc1, for adding proxy pins */
 

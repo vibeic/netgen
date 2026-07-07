@@ -377,6 +377,8 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    set dolist 0
    set dojson 0
    set noflat {}
+   set autoglobal 0	;# vibeic fork: -auto-global
+   set pgnets {}	;# vibeic fork: -nopower explicit PG-net list
    foreach arg $args {
       if {$arg == "-list"} {
 	 puts stdout "Generating list result"
@@ -390,6 +392,25 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       } elseif {$arg == "-blackbox"} {
 	 puts stdout "Treating empty subcircuits as black-box cells"
 	 netgen::model blackbox on
+      } elseif {$arg == "-auto-global"} {
+	 # vibeic fork: derive globals from the ".global"/"*.GLOBAL" lines
+	 # present in *either* input netlist and apply the union to both top
+	 # cells.  This lets a Magic ext2spice netlist (which omits ".global")
+	 # match a schematic that declares ".global VPWR VGND", without a
+	 # hard-coded, PDK-specific power-net list.
+	 puts stdout "Deriving global nets from .global lines in both netlists"
+	 set autoglobal 1
+      } elseif {[string first "-nopower=" $arg] == 0} {
+	 # vibeic fork: -nopower="VPWR VGND ..." -- treat the named std-cell
+	 # power/ground pins as implicitly-connected globals on both sides, so
+	 # a logic-only netlist (no power connectivity) can be reconciled with
+	 # a power-carrying layout.  The names are caller-supplied (design-
+	 # agnostic); nothing about a particular PDK is baked in.
+	 set value [string range $arg 9 end]
+	 foreach nm [string trim $value \"\{\}] {lappend pgnets $nm}
+	 if {[llength $pgnets] > 0} {
+	    puts stdout "Treating power/ground nets as globals: $pgnets"
+	 }
       } elseif {[string first "-noflatten=" $arg] == 0} {
 	 set value [string range $arg 11 end]
 	 # If argument is a filename then read the list of cells from it;
@@ -486,6 +507,46 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       set cidx [lsearch -regexp $clist2 ^$cell$]
       if {$cidx >= 0} {
           netgen::flatten prohibit "$fnum2 $cell"
+      }
+   }
+
+   # vibeic fork: -auto-global / -nopower global reconciliation.  Build the
+   # set of net names that should be treated as implicitly-connected globals,
+   # then promote them to GLOBAL scope in *both* top cells.  Globals in netgen
+   # are matched implicitly across the hierarchy, so this reconciles a netlist
+   # that declares its power nets ".global" (or carries no power at all) with
+   # one that does not.
+   set globalnets {}
+   if {$autoglobal} {
+      foreach fn [list $file1 $file2] {
+	 if {[catch {open $fn r} fh]} continue
+	 while {[gets $fh line] >= 0} {
+	    set tline [string trim $line]
+	    # SPICE ".global a b c" and Magic/xschem "*.GLOBAL a b c"
+	    if {[regexp -nocase {^\*?\.global\s+(.*)} $tline -> rest]} {
+	       foreach nm $rest {
+		  if {$nm ne "" && [lsearch -exact $globalnets $nm] < 0} {
+		     lappend globalnets $nm
+		  }
+	       }
+	    }
+	 }
+	 close $fh
+      }
+   }
+   foreach nm $pgnets {
+      if {[lsearch -exact $globalnets $nm] < 0} {lappend globalnets $nm}
+   }
+   if {[llength $globalnets] > 0} {
+      puts stdout "Applying global scope to nets: $globalnets"
+      # Apply to every cell in each netlist (not just the top) so the marking
+      # replicates SPICE ".global" hierarchical semantics -- a net referenced
+      # inside a leaf cell resolves to the single shared global rather than a
+      # per-instance floating node.  Marking a name that is absent in a given
+      # cell is a harmless no-op.
+      foreach nm $globalnets {
+	 foreach c [cells list $fnum1] {catch {netgen::global "$fnum1 $c" $nm}}
+	 foreach c [cells list $fnum2] {catch {netgen::global "$fnum2 $c" $nm}}
       }
    }
 
