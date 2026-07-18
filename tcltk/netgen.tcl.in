@@ -46,25 +46,213 @@ proc netgen::json_strlist {lst} {
 }
 
 #----------------------------------------------------------------
-# vibeic fork (LVS fidelity, G1): netlist-level short / open localization.
+# vibeic fork (LVS fidelity, G1+G2): netlist-level short / open localization.
 #
 # When two schematic nets are merged into one in layout (a short), or one
 # schematic net is split into two (an open), the LVS partition ends up with
-# an ILLEGAL net class whose two sides carry a DIFFERENT number of distinct
-# nets.  netgen already hands us those corresponded fragments in the per-cell
-# `badnets` field; the placeholder "(no matching net)" pads the short side.
-# localize_nets turns the opaque "Top level cell failed pin matching" into
-# "nets na, nb shorted (both correspond to nab), bridged by <devices>".
+# an ILLEGAL net class.  netgen already hands us those corresponded fragments
+# in the per-cell `badnets` field; the placeholder "(no matching net)" pads a
+# collapsed side.  localize_nets turns the opaque "Top level cell failed pin
+# matching" into "nets na, nb shorted (both correspond to nab)".
+#
+# G1 keyed off the net-COUNT imbalance of a class (M nets on one side, fewer
+# on the other).  That is blind whenever a class is BALANCED -- which is
+# exactly what happens when a short and an open land in the same class: the
+# merge removes a net and the split adds one back, so 3 nets face 3 nets and
+# a count test sees nothing.  G2 replaces the count test with the invariant
+# that actually holds: device fanout is CONSERVED across a merge or a break.
+# Shorting {na1,nb1} into nab1 cannot change the total terminal count, and
+# breaking nab2 into {na2,nb2} splits its fanout between the two fragments.
+# So we decompose an illegal class into minimal sub-groups whose per-terminal
+# fanout VECTORS are equal on both sides, and read the direction off the
+# group sizes (more ckt1 nets => merged in ckt2 => short; more ckt2 nets =>
+# split in ckt2 => open).  A group is accepted only when it is UNAMBIGUOUS
+# (no other equally-minimal candidate claims one of its nets); otherwise we
+# stay silent rather than guess.
 #
 # It reads ONLY the badnets structure that already drives the JSON report --
 # no new engine state -- so it can never disagree with the verdict.
 #
 # Returns {shorts opens}.  Each entry is
-#   {cell {ckt1_nets...} {ckt2_nets...} {bridge_fanout...}}
+#   {cell {ckt1_nets...} {ckt2_nets...} {bridge_fanout...} {fragments...}}
 # where bridge_fanout is the device fanout of the collapsed (fewer-net) side
-# -- i.e. the device chain that carries the merge/break.
+# -- the device chain that carries the merge/break -- and fragments is the
+# PER-NET fanout of the split (more-net) side, i.e. the terminals stranded on
+# each side of the break, as {netname {fanout...}} pairs.  By construction the
+# fragments' fanout sums back to bridge_fanout.
 #----------------------------------------------------------------
+
+# Largest class (nets per side) we will decompose exhaustively, and the
+# largest sub-group we will consider.  Beyond these the search is skipped and
+# we fall back to the plain count-imbalance rule -- a real short/open involves
+# a handful of nets, and an unbounded subset search on a huge illegal class
+# would cost more than it tells anyone.
+set netgen::localize_maxnets 10
+set netgen::localize_maxsub  3
+
+# Fold a flat fanout list {{device pin count} ...} into a dict keyed
+# "device/pin" so fanouts of several nets can be summed and compared.
+proc netgen::fanout_dict {fanlist} {
+   set d [dict create]
+   foreach f $fanlist {
+      lassign $f dev pin cnt
+      if {$cnt eq {}} {set cnt 0}
+      dict incr d "$dev/$pin" $cnt
+   }
+   return $d
+}
+
+# Canonical comparable key for a fanout dict (sorted, zero entries dropped).
+proc netgen::fanout_key {d} {
+   set out {}
+   foreach k [lsort [dict keys $d]] {
+      set v [dict get $d $k]
+      if {$v != 0} {lappend out "$k=$v"}
+   }
+   return $out
+}
+
+# All combinations of the positions 0..n-1 of size 1..maxsize, generated in
+# increasing size order so the caller sees minimal groups first.
+proc netgen::index_combos {n maxsize} {
+   set out {}
+   set level [list {}]
+   for {set s 1} {$s <= $maxsize} {incr s} {
+      set nxt {}
+      foreach c $level {
+         set start [expr {[llength $c] ? [lindex $c end] + 1 : 0}]
+         for {set i $start} {$i < $n} {incr i} {
+            set e [linsert $c end $i]
+            lappend nxt $e
+            lappend out $e
+         }
+      }
+      set level $nxt
+   }
+   return $out
+}
+
+# Sum the fanout dicts of the nets at the given indices, returning the key.
+# `nets` entries are {name fanlist fanoutdict}.
+proc netgen::fanout_group_key {nets idxlist} {
+   set d [dict create]
+   foreach i $idxlist {
+      dict for {k v} [lindex $nets $i 2] {dict incr d $k $v}
+   }
+   return [netgen::fanout_key $d]
+}
+
+# Decompose one illegal net class into conserved short/open sub-groups.
+# `nets1`/`nets2` are lists of {name fanlist fanoutdict}.  Returns
+# {shorts opens} of records WITHOUT the cell name (added by the caller).
+proc netgen::decompose_class {nets1 nets2} {
+   variable localize_maxsub
+   set shorts {}
+   set opens  {}
+   set n1 [llength $nets1]
+   set n2 [llength $nets2]
+
+   # Nets whose fanout vectors are identical 1:1 are simply corresponded --
+   # they sit in the illegal class as collateral, not as the fault.  Retire
+   # them so the search below works on the faulted remainder only.
+   set alive1 {}
+   for {set i 0} {$i < $n1} {incr i} {lappend alive1 $i}
+   set alive2 {}
+   for {set j 0} {$j < $n2} {incr j} {lappend alive2 $j}
+   foreach i $alive1 {
+      set ki [netgen::fanout_key [lindex $nets1 $i 2]]
+      foreach j $alive2 {
+         if {$ki eq [netgen::fanout_key [lindex $nets2 $j 2]]} {
+            set alive1 [lsearch -all -inline -not -exact $alive1 $i]
+            set alive2 [lsearch -all -inline -not -exact $alive2 $j]
+            break
+         }
+      }
+   }
+
+   while {([llength $alive1] > 0) && ([llength $alive2] > 0)} {
+      # Gather every conserved candidate group, smallest total size first.
+      # |c1| == |c2| is not a merge or a break, so it is not a candidate.
+      set cands {}
+      set best -1
+      foreach c1 [netgen::index_combos [llength $alive1] $localize_maxsub] {
+         set idx1 {}
+         foreach p $c1 {lappend idx1 [lindex $alive1 $p]}
+         set k1 [netgen::fanout_group_key $nets1 $idx1]
+         foreach c2 [netgen::index_combos [llength $alive2] $localize_maxsub] {
+            if {[llength $c1] == [llength $c2]} continue
+            set tot [expr {[llength $c1] + [llength $c2]}]
+            if {($best >= 0) && ($tot > $best)} continue
+            set idx2 {}
+            foreach p $c2 {lappend idx2 [lindex $alive2 $p]}
+            if {$k1 ne [netgen::fanout_group_key $nets2 $idx2]} continue
+            if {($best < 0) || ($tot < $best)} {
+               set best $tot
+               set cands {}
+            }
+            lappend cands [list $idx1 $idx2]
+         }
+      }
+      if {[llength $cands] == 0} break
+
+      # Accept only candidates no OTHER equally-minimal candidate contests --
+      # if two readings of the same nets are equally good we cannot tell them
+      # apart, and reporting a guess would be worse than reporting nothing.
+      set accepted {}
+      foreach c $cands {
+         lassign $c idx1 idx2
+         set clean 1
+         foreach other $cands {
+            if {$other eq $c} continue
+            lassign $other o1 o2
+            foreach i $idx1 {if {[lsearch -exact $o1 $i] >= 0} {set clean 0}}
+            foreach j $idx2 {if {[lsearch -exact $o2 $j] >= 0} {set clean 0}}
+         }
+         if {$clean} {lappend accepted $c}
+      }
+      if {[llength $accepted] == 0} break
+
+      foreach c $accepted {
+         lassign $c idx1 idx2
+         set names1 {}; set fan1 {}
+         foreach i $idx1 {
+            lappend names1 [lindex $nets1 $i 0]
+            foreach f [lindex $nets1 $i 1] {lappend fan1 $f}
+         }
+         set names2 {}; set fan2 {}
+         foreach j $idx2 {
+            lappend names2 [lindex $nets2 $j 0]
+            foreach f [lindex $nets2 $j 1] {lappend fan2 $f}
+         }
+         if {[llength $idx1] > [llength $idx2]} {
+            # Several ckt1 nets collapsed into fewer ckt2 nets -> short in
+            # ckt2.  The stranded terminals live on the ckt1 (split) side.
+            set frags {}
+            foreach i $idx1 {
+               lappend frags [list [lindex $nets1 $i 0] [lindex $nets1 $i 1]]
+            }
+            lappend shorts [list $names1 $names2 $fan2 $frags]
+         } else {
+            # One ckt1 net split into several ckt2 nets -> open in ckt2.
+            set frags {}
+            foreach j $idx2 {
+               lappend frags [list [lindex $nets2 $j 0] [lindex $nets2 $j 1]]
+            }
+            lappend opens [list $names1 $names2 $fan1 $frags]
+         }
+         foreach i $idx1 {
+            set alive1 [lsearch -all -inline -not -exact $alive1 $i]
+         }
+         foreach j $idx2 {
+            set alive2 [lsearch -all -inline -not -exact $alive2 $j]
+         }
+      }
+   }
+   return [list $shorts $opens]
+}
+
 proc netgen::localize_nets {lvs_final} {
+   variable localize_maxnets
    set shorts {}
    set opens  {}
    set ph "(no matching net)"
@@ -78,33 +266,70 @@ proc netgen::localize_nets {lvs_final} {
          }
       }
       foreach group $bn {
-         # collect real (non-placeholder) net names + fanout per side
-         set names1 {}; set fan1 {}
+         # collect real (non-placeholder) nets + their fanout per side
+         set nets1 {}; set fan1 {}
          foreach net [lindex $group 0] {
             set nm [lindex $net 0]
             if {$nm eq $ph} continue
-            lappend names1 $nm
-            foreach f [lindex $net 1] {lappend fan1 $f}
+            set fl [lindex $net 1]
+            lappend nets1 [list $nm $fl [netgen::fanout_dict $fl]]
+            foreach f $fl {lappend fan1 $f}
          }
-         set names2 {}; set fan2 {}
+         set nets2 {}; set fan2 {}
          foreach net [lindex $group 1] {
             set nm [lindex $net 0]
             if {$nm eq $ph} continue
-            lappend names2 $nm
-            foreach f [lindex $net 1] {lappend fan2 $f}
+            set fl [lindex $net 1]
+            lappend nets2 [list $nm $fl [netgen::fanout_dict $fl]]
+            foreach f $fl {lappend fan2 $f}
          }
-         set n1 [llength $names1]
-         set n2 [llength $names2]
-         if {($n1 >= 2) && ($n2 >= 1) && ($n1 > $n2)} {
-            # M ckt1 nets collapsed into fewer ckt2 nets -> short in ckt2.
-            lappend shorts [list $cellname $names1 $names2 $fan2]
-         } elseif {($n2 >= 2) && ($n1 >= 1) && ($n2 > $n1)} {
-            # one ckt1 net split into several ckt2 nets -> open in ckt2.
-            lappend opens [list $cellname $names1 $names2 $fan1]
+         set n1 [llength $nets1]
+         set n2 [llength $nets2]
+         if {($n1 == 0) || ($n2 == 0)} continue
+
+         if {($n1 <= $localize_maxnets) && ($n2 <= $localize_maxnets)} {
+            # G2: conserved-fanout decomposition -- handles a class that is
+            # balanced in net count (a short and an open in the same class).
+            lassign [netgen::decompose_class $nets1 $nets2] gs go
+            foreach s $gs {lappend shorts [linsert $s 0 $cellname]}
+            foreach o $go {lappend opens  [linsert $o 0 $cellname]}
+         } elseif {$n1 > $n2} {
+            # Class too large to decompose; fall back to the plain count
+            # imbalance, which still names the merged/split side.
+            set names1 {}
+            foreach net $nets1 {lappend names1 [lindex $net 0]}
+            set names2 {}
+            foreach net $nets2 {lappend names2 [lindex $net 0]}
+            set frags {}
+            foreach net $nets1 {
+               lappend frags [list [lindex $net 0] [lindex $net 1]]
+            }
+            lappend shorts [list $cellname $names1 $names2 $fan2 $frags]
+         } elseif {$n2 > $n1} {
+            set names1 {}
+            foreach net $nets1 {lappend names1 [lindex $net 0]}
+            set names2 {}
+            foreach net $nets2 {lappend names2 [lindex $net 0]}
+            set frags {}
+            foreach net $nets2 {
+               lappend frags [list [lindex $net 0] [lindex $net 1]]
+            }
+            lappend opens [list $cellname $names1 $names2 $fan1 $frags]
          }
       }
    }
    return [list $shorts $opens]
+}
+
+# Render a flat fanout list as a JSON array of [device, pin, count] triples.
+proc netgen::json_fanout {fanlist} {
+   set b {}
+   foreach f $fanlist {
+      lassign $f dev pin cnt
+      if {$cnt eq {}} {set cnt 0}
+      lappend b "\[\"[netgen::json_escape $dev]\", \"[netgen::json_escape $pin]\", $cnt\]"
+   }
+   return [join $b ", "]
 }
 
 # Emit a JSON array body for a list of localize_nets records.  Returns the
@@ -112,17 +337,20 @@ proc netgen::localize_nets {lvs_final} {
 proc netgen::json_netfaults {records} {
    set out {}
    foreach r $records {
-      lassign $r cell c1 c2 bridge
-      set b {}
-      foreach f $bridge {
-         lassign $f dev pin cnt
-         if {$cnt eq {}} {set cnt 0}
-         lappend b "\[\"[netgen::json_escape $dev]\", \"[netgen::json_escape $pin]\", $cnt\]"
+      lassign $r cell c1 c2 bridge frags
+      # G2: per-fragment fanout -- the terminals stranded on each side of the
+      # break (or each net that went into the merge).  Sums back to `bridge`.
+      set fr {}
+      foreach f $frags {
+         lassign $f nm fl
+         lappend fr "\{\"net\": \"[netgen::json_escape $nm]\",\
+ \"fanout\": \[[netgen::json_fanout $fl]\]\}"
       }
       lappend out "    \{\"cell\": \"[netgen::json_escape $cell]\",\
  \"ckt1_nets\": \[[netgen::json_strlist $c1]\],\
  \"ckt2_nets\": \[[netgen::json_strlist $c2]\],\
- \"bridge\": \[[join $b ", "]\]\}"
+ \"bridge\": \[[netgen::json_fanout $bridge]\],\
+ \"fragments\": \[[join $fr ", "]\]\}"
    }
    return [join $out ",\n"]
 }

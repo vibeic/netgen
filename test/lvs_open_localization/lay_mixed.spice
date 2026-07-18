@@ -1,0 +1,24 @@
+* vibeic fork LVS open localization (G2) -- FAULTY layout (short AND open).
+*
+* Relative to sch.spice, the SAME devices, but:
+*   Structure A: na1 and nb1 physically MERGED into one net nab1 -- a SHORT
+*                (ckt1 carries 2 distinct nets, ckt2 only 1).
+*   Structure B: the single net nab2 BROKEN into na2 and nb2 -- an OPEN
+*                (ckt1 carries 1 net, ckt2 splits it into 2).
+* LVS must mismatch, and G2 must localize BOTH faults in the SAME report:
+* one short {na1,nb1}->{nab1} and one open {nab2}->{na2,nb2}, each in its own
+* array and NOT mislabeled as the other (direction-aware coexistence).
+.subckt dut P1 P2 P3 P4 Q1 Q2 Q3 Q4 Q5 Q6
+* Structure A SHORTED: na1, nb1 -> nab1
+M1 P1 nab1 P1 P1 nmos
+M2 nab1 P2 P2 P2 nmos
+M3 P3 nab1 P3 P3 nmos
+M4 nab1 P4 P4 P4 nmos
+* Structure B OPENED: nab2 -> na2 (M5,M6,M7), nb2 (M8,M9,M10)
+M5 Q1 na2 Q1 Q1 nmos
+M6 na2 Q2 Q2 Q2 nmos
+M7 Q3 na2 Q3 Q3 nmos
+M8 nb2 Q4 Q4 Q4 nmos
+M9 Q5 nb2 Q5 Q5 nmos
+M10 nb2 Q6 Q6 Q6 nmos
+.ends
