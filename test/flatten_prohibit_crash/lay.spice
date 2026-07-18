@@ -1,0 +1,11 @@
+* vibeic fork -- `flatten prohibit` crash regression, LAYOUT side.
+*
+* Identical connectivity to sch.spice; 'bb' declares the same pins in a
+* different ORDER with the instance reordered to match, so bb.A=P1, bb.B=P2,
+* bb.C=P3 on both sides.  The compare must still match.
+.subckt bb C A B
+.ends
+.subckt dut P1 P2 P3
+X1 P3 P1 P2 bb
+M9 P1 P2 P3 P3 nmos
+.ends

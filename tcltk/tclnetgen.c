@@ -1044,9 +1044,25 @@ _netgen_flatten(ClientData clientData,
 
    if (objc >= 3) {
       char *argv = Tcl_GetString(objv[1]);
-      if (!strcmp(argv, "class")) {
-	 tptop = GetTopCell(filenum);
+      /* vibeic fork: GetTopCell() returns NULL whenever no cell in this file	*/
+      /* carries CELL_TOP, which happens routinely when the named cell resolves	*/
+      /* across more than one loaded netlist -- exactly the situation an LVS	*/
+      /* setup file is in when it black-boxes a cell that exists on both sides.	*/
+      /* Every use of tptop below is a DIAGNOSTIC message, but the old code	*/
+      /* dereferenced it unconditionally and segfaulted, taking the whole LVS	*/
+      /* run down.  (The `tp == NULL` test in the prohibit branch could never	*/
+      /* fire: tp is dereferenced above when repstr is taken, so it guarded the	*/
+      /* wrong pointer.)  Name the file when we can resolve a top cell and fall	*/
+      /* back to the file number when we cannot; the action itself never needed	*/
+      /* the top cell and now always proceeds.					*/
+      char topdesc[64];
+      tptop = GetTopCell(filenum);
+      if (tptop != NULL)
+	 snprintf(topdesc, sizeof(topdesc), "%s", tptop->name);
+      else
+	 snprintf(topdesc, sizeof(topdesc), "number %d", filenum);
 
+      if (!strcmp(argv, "class")) {
 	 if (objc == 4) {
 	    int numflat;
 	    tp2 = LookupCellFile(Tcl_GetString(objv[2]), filenum);
@@ -1056,7 +1072,7 @@ _netgen_flatten(ClientData clientData,
 	    }
 	    else {
 	        Printf("Flattening instances of %s in cell %s within file %s\n",
-			repstr, tp2->name, tptop->name);
+			repstr, tp2->name, topdesc);
 		numflat = flattenInstancesOf(tp2->name, filenum, repstr);
 		if (numflat == 0) {
 		   Tcl_SetResult(interp, "No instances found to flatten.", NULL);
@@ -1065,19 +1081,14 @@ _netgen_flatten(ClientData clientData,
 	    }
 	 }
 	 else {
-	    Printf("Flattening instances of %s in file %s\n", repstr, tptop->name);
+	    Printf("Flattening instances of %s in file %s\n", repstr, topdesc);
             FlattenInstancesOf(repstr, filenum);
 	 }
       }
       else if (!strcmp(argv, "prohibit") || !strcmp(argv, "deny")) {
-	 tptop = GetTopCell(filenum);
-	 if (tp == NULL)
-	    Printf("Error:  Cell %s does not exist.\n", repstr);
-	 else {
-	    Printf("Will not flatten instances of %s in file %s\n", repstr, tptop->name);
-	    /* Mark cell as placeholder so it will not be flattened */
-	    tp->flags |= CELL_PLACEHOLDER;
-	 }
+	 Printf("Will not flatten instances of %s in file %s\n", repstr, topdesc);
+	 /* Mark cell as placeholder so it will not be flattened */
+	 tp->flags |= CELL_PLACEHOLDER;
       }
       else {
 	 Tcl_WrongNumArgs(interp, 1, objv, "class valid_cellname");

@@ -1,0 +1,14 @@
+* vibeic fork -- `flatten prohibit` crash regression, SCHEMATIC side.
+*
+* Cell 'bb' exists in BOTH netlists, which is the ordinary situation for a
+* hardmacro / LEF-abstract that an LVS setup file wants to black-box.  That
+* is precisely the case in which the cell name does not resolve to a single
+* file, GetTopCell() returns NULL, and the old `flatten prohibit` crashed.
+*
+* chip/PDK-agnostic: generic SPICE MOSFET model name (nmos), no foundry data.
+.subckt bb A B C
+.ends
+.subckt dut P1 P2 P3
+X1 P1 P2 P3 bb
+M9 P1 P2 P3 P3 nmos
+.ends
