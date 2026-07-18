@@ -1,0 +1,15 @@
+* vibeic fork ERC (F2) regression -- MISSING WELL-TIE corruption.
+*
+* A single inverter whose two transistor bodies (bulk) are tied to a
+* shared internal net "body" that is NOT a power/ground rail (not a cell
+* port, not a global).  This is the missing-well-tie / un-tied-body case
+* the plugin normalizes by hand (NMOS.bulk->VSS / PMOS.bulk->VDD).
+*
+* `erc welltie` must flag exactly two violations (both bulk pins).
+* "body" carries two terminals, so it is deliberately NOT a floating net
+* -- this isolates the well-tie check from the floating check.
+
+.subckt inv A Y VDD VSS
+M1 Y A VDD body pmos
+M2 Y A VSS body nmos
+.ends

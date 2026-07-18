@@ -78,6 +78,7 @@ int _netgen_cells(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netgen_ports(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netgen_model(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netgen_leaves(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
+int _netgen_erc(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netgen_quit(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netgen_reinit(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netgen_log(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
@@ -165,6 +166,12 @@ Command netgen_cmds[] = {
 	{"leaves",		_netgen_leaves,
 		"[<cell>]\n   "
 		"print leaves of the cell"},
+	{"erc",			_netgen_erc,
+		"floating|welltie [<cell>]\n   "
+		"electrical rule checks (PERC-lite) from connectivity alone:\n   "
+		"floating:  internal net wired to fewer than two device pins\n   "
+		"welltie:   device body/bulk pin not tied to a power/ground rail\n   "
+		"returns a machine-readable list of violations (empty == clean)"},
 	{"quit",		_netgen_quit,
 		"\n   "
 		"exit netgen and Tcl"},
@@ -1294,6 +1301,201 @@ _netgen_elements(ClientData clientData,
       PrintAllElements(cstr, fnum);
    }
 
+   return TCL_OK;
+}
+
+/*------------------------------------------------------*/
+/* vibeic fork (LVS fidelity, F1/F2): PERC-lite ERC.	*/
+/* case-insensitive full-string match of a pin name	*/
+/* against the conventional body/bulk/well terminal	*/
+/* names, so the well-tie check is device-model-agnostic*/
+/* (a SPICE MOSFET names its 4th port "bulk"; a modeled	*/
+/* .subckt may name it "b", "body", "well", etc.).	*/
+/*------------------------------------------------------*/
+
+static int
+erc_is_body_pinname(char *p)
+{
+   static char *bodynames[] = {
+      "bulk", "body", "b", "well", "sub", "substrate",
+      "nw", "pw", "bp", "bn", NULL
+   };
+   int i;
+   if (p == NULL) return 0;
+   for (i = 0; bodynames[i] != NULL; i++)
+      if (!strcasecmp(p, bodynames[i])) return 1;
+   return 0;
+}
+
+/* Extract the leaf pin name from an objlist pin entry.	*/
+/* The reader stores pin entries as "<instance>/<pin>"	*/
+/* (SEPARATOR '/'); see spice.c ReadSpice().		*/
+
+static char *
+erc_pinname(struct objlist *ob)
+{
+   char *slash;
+   if ((ob->instance.name != NULL) && (ob->name != NULL)) {
+      int ilen = strlen(ob->instance.name);
+      if (!strncmp(ob->name, ob->instance.name, ilen) && (ob->name[ilen] == '/'))
+	 return ob->name + ilen + 1;
+   }
+   slash = (ob->name != NULL) ? strrchr(ob->name, '/') : NULL;
+   return (slash != NULL) ? slash + 1 : ob->name;
+}
+
+/*------------------------------------------------------*/
+/* Function name: _netgen_erc				*/
+/* Syntax: netgen::erc floating|welltie [<cell>]	*/
+/*							*/
+/* vibeic fork (LVS fidelity, F1/F2): PERC-lite		*/
+/* electrical-rule checks derived from the connectivity	*/
+/* graph netgen already builds -- no geometry, chip- and*/
+/* PDK-agnostic.  Returns a machine-readable Tcl list of*/
+/* violations (empty list == clean) and prints a one-	*/
+/* line human summary so the text log agrees with the	*/
+/* machine result.					*/
+/*							*/
+/*   floating : an internal signal net wired to fewer	*/
+/*              than two device terminals (a dangling	*/
+/*              net / floating gate with no driver+load	*/
+/*              path).  Cell ports and global rails are	*/
+/*              excluded -- they are driven/connected	*/
+/*              off-cell.				*/
+/*   welltie  : a device body/bulk terminal not tied to	*/
+/*              a power/ground rail (a cell port or a	*/
+/*              global).  Productizes the manual	 	*/
+/*              NMOS.bulk->VSS / PMOS.bulk->VDD step.	*/
+/* Results:  Tcl list of violation records.		*/
+/* Side Effects:  prints a one-line summary to stdout.	*/
+/*------------------------------------------------------*/
+
+int
+_netgen_erc(ClientData clientData,
+    Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
+{
+   char *subcmd;
+   char *checks[] = { "floating", "welltie", NULL };
+   enum ChkIdx { FLOATING_IDX, WELLTIE_IDX };
+   int index, result, fnum, maxnode, n, nviol;
+   struct nlist *np = NULL;
+   struct objlist *ob;
+   char **nodename;
+   unsigned char *is_port, *is_global, *has_node;
+   int *pincount;
+   Tcl_Obj *lobj, *robj;
+
+   if (objc < 2 || objc > 3) {
+      Tcl_WrongNumArgs(interp, 1, objv, "floating|welltie ?cell?");
+      return TCL_ERROR;
+   }
+   if (Tcl_GetIndexFromObj(interp, objv[1], (const char **)checks,
+		"check", 0, &index) != TCL_OK)
+      return TCL_ERROR;
+   subcmd = Tcl_GetString(objv[1]);
+
+   if (objc == 3) {
+      result = CommonParseCell(interp, objv[2], &np, &fnum);
+      if (result != TCL_OK) return result;
+   }
+   else {
+      if (CurrentCell == NULL) {
+	 Tcl_SetResult(interp, "erc: no cell given and no current cell", NULL);
+	 return TCL_ERROR;
+      }
+      np = CurrentCell;
+      fnum = CurrentCell->file;
+   }
+   if (np == NULL) {
+      Tcl_SetResult(interp, "erc: no such cell", NULL);
+      return TCL_ERROR;
+   }
+
+   lobj = Tcl_NewListObj(0, NULL);
+   nviol = 0;
+
+   /* Find the largest node number used in the cell */
+   maxnode = -1;
+   for (ob = np->cell; ob != NULL; ob = ob->next)
+      if (ob->node > maxnode) maxnode = ob->node;
+
+   if (maxnode < 0) {
+      /* no connectivity in this cell -- vacuously clean */
+      Fprintf(stdout, "ERC %s (%s): 0 violations\n", subcmd, np->name);
+      Tcl_SetObjResult(interp, lobj);
+      return TCL_OK;
+   }
+
+   nodename  = (char **)CALLOC(maxnode + 1, sizeof(char *));
+   is_port   = (unsigned char *)CALLOC(maxnode + 1, sizeof(unsigned char));
+   is_global = (unsigned char *)CALLOC(maxnode + 1, sizeof(unsigned char));
+   has_node  = (unsigned char *)CALLOC(maxnode + 1, sizeof(unsigned char));
+   pincount  = (int *)CALLOC(maxnode + 1, sizeof(int));
+
+   /* Pass 1: classify every node by its objlist entries. */
+   for (ob = np->cell; ob != NULL; ob = ob->next) {
+      if (ob->node < 0 || ob->node > maxnode) continue;
+      n = ob->node;
+      if (IsPort(ob)) {
+	 is_port[n] = 1;
+	 if (nodename[n] == NULL) nodename[n] = ob->name;
+      }
+      else if (IsGlobal(ob)) {
+	 is_global[n] = 1;
+	 if (nodename[n] == NULL) nodename[n] = ob->name;
+      }
+      else if (ob->type == NODE) {
+	 has_node[n] = 1;
+	 nodename[n] = ob->name;
+      }
+      else if (ob->type >= FIRSTPIN) {
+	 pincount[n]++;
+      }
+   }
+
+   if (index == FLOATING_IDX) {
+      for (n = 0; n <= maxnode; n++) {
+	 if (!has_node[n]) continue;		/* not a declared internal net */
+	 if (is_port[n] || is_global[n]) continue;	/* driven/connected off-cell */
+	 if (pincount[n] >= 2) continue;	/* has a driver + load path */
+	 robj = Tcl_NewListObj(0, NULL);
+	 Tcl_ListObjAppendElement(interp, robj,
+		Tcl_NewStringObj(nodename[n] ? nodename[n] : "(unnamed)", -1));
+	 Tcl_ListObjAppendElement(interp, robj, Tcl_NewIntObj(pincount[n]));
+	 Tcl_ListObjAppendElement(interp, lobj, robj);
+	 nviol++;
+      }
+   }
+   else {	/* WELLTIE_IDX */
+      for (ob = np->cell; ob != NULL; ob = ob->next) {
+	 char *pn;
+	 if (ob->type < FIRSTPIN) continue;
+	 if (ob->node < 0 || ob->node > maxnode) continue;
+	 pn = erc_pinname(ob);
+	 if (!erc_is_body_pinname(pn)) continue;
+	 n = ob->node;
+	 if (is_port[n] || is_global[n]) continue;	/* tied to a rail: OK */
+	 robj = Tcl_NewListObj(0, NULL);
+	 Tcl_ListObjAppendElement(interp, robj,
+		Tcl_NewStringObj(ob->instance.name ? ob->instance.name : "(inst)", -1));
+	 Tcl_ListObjAppendElement(interp, robj,
+		Tcl_NewStringObj(pn ? pn : "(pin)", -1));
+	 Tcl_ListObjAppendElement(interp, robj,
+		Tcl_NewStringObj(nodename[n] ? nodename[n] : "(node)", -1));
+	 Tcl_ListObjAppendElement(interp, lobj, robj);
+	 nviol++;
+      }
+   }
+
+   FREE(nodename);
+   FREE(is_port);
+   FREE(is_global);
+   FREE(has_node);
+   FREE(pincount);
+
+   Fprintf(stdout, "ERC %s (%s): %d violation%s\n",
+		subcmd, np->name, nviol, (nviol == 1) ? "" : "s");
+   Tcl_SetObjResult(interp, lobj);
    return TCL_OK;
 }
 

@@ -1,0 +1,16 @@
+* vibeic fork ERC (F1) regression -- FLOATING-NET corruption.
+*
+* Same inverter chain as erc_clean.spice, except stage-2's gate is wired
+* to a net "dang" that NOTHING else drives (a single device terminal).
+* "dang" is a floating / dangling net: `erc floating` must flag exactly
+* one violation naming "dang".  (The reference erc_clean.spice is the
+* repaired version of this fixture -> proven-negative in both directions.)
+
+.subckt invchain A Y VDD VSS
+* stage 1: A -> mid
+M1 mid A VDD VDD pmos
+M2 mid A VSS VSS nmos
+* stage 2: gate wired to the dangling net "dang" instead of "mid"
+M3 Y dang VDD VDD pmos
+M4 Y mid  VSS VSS nmos
+.ends

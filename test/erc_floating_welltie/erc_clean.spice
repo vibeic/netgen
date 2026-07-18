@@ -1,0 +1,18 @@
+* vibeic fork ERC (F1/F2) regression -- CLEAN reference.
+*
+* A two-stage inverter chain.  Every internal signal net (only "mid")
+* is wired to more than one device terminal, and every transistor body
+* (bulk) is tied to a power/ground rail that is a cell port (VDD / VSS).
+* Both `erc floating` and `erc welltie` must report ZERO violations.
+*
+* chip/PDK-agnostic: generic SPICE MOSFET model names (pmos/nmos), no
+* foundry cells, no foundry parameters.
+
+.subckt invchain A Y VDD VSS
+* stage 1: A -> mid   (bulk on rails)
+M1 mid A VDD VDD pmos
+M2 mid A VSS VSS nmos
+* stage 2: mid -> Y   (bulk on rails); "mid" now has 4 terminals
+M3 Y mid VDD VDD pmos
+M4 Y mid VSS VSS nmos
+.ends
