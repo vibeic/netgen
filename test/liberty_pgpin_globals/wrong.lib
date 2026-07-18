@@ -1,0 +1,12 @@
+/* vibeic fork -- SYNTHETIC Liberty fixture whose pg_pin names do NOT occur in
+ * the design under test.  Declaring globals that the netlists never use must
+ * leave the compare exactly as it was: still a mismatch.  Hand-written,
+ * generic names, nothing PDK-specific.
+ */
+library (wrong_stdcells) {
+  cell (INVX1) {
+    pg_pin (VBB)  { pg_type : primary_power; }
+    pg_pin (VNN)  { pg_type : primary_ground; }
+    pin (A) { direction : input; }
+  }
+}

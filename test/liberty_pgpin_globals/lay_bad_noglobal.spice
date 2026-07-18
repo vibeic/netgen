@@ -1,0 +1,6 @@
+.subckt top in out
+Mp0 mid in  VPWR VPWR pmos w=1u l=0.15u
+Mn0 mid in  VGND VGND nmos w=1u l=0.15u
+Mp1 out mid VGND VGND pmos w=1u l=0.15u
+Mn1 out mid VPWR VPWR nmos w=1u l=0.15u
+.ends

@@ -1,0 +1,7 @@
+.global VDD VSS
+.subckt top in out
+Mp0 mid in  VDD VDD pmos w=1u l=0.15u
+Mn0 mid in  VSS VSS nmos w=1u l=0.15u
+Mp1 out mid VDD VDD pmos w=1u l=0.15u
+Mn1 out mid VSS VSS nmos w=1u l=0.15u
+.ends

@@ -356,6 +356,44 @@ proc netgen::json_netfaults {records} {
 }
 
 #----------------------------------------------------------------
+# vibeic fork (LVS fidelity, C4): derive power/ground globals from the pg_pin
+# groups a Liberty library already declares, instead of making the caller
+# hand-maintain a -nopower list that rots whenever the library is swapped.
+#
+# Only the pg_pin GROUP NAMES are taken.  Nothing else in the library is
+# interpreted -- no timing, no power tables, no cell contents -- and the
+# harvested names are fed into exactly the same global-scope machinery that
+# -nopower uses, so a name that does not correspond by connectivity still
+# fails the compare.  Declaring a global cannot make a real mismatch pass.
+#
+# Liberty comments are stripped first so a commented-out pg_pin is not
+# harvested, and the group header is anchored so an ordinary "pin(...)" group
+# can never be mistaken for the tail of "pg_pin(...)".
+#----------------------------------------------------------------
+proc netgen::liberty_pg_pins {libfile} {
+   set names {}
+   if {[catch {open $libfile r} fh]} {
+      puts stdout "Warning: cannot open Liberty file $libfile for pg_pin harvest."
+      return {}
+   }
+   set text [read $fh]
+   close $fh
+
+   # Drop /* ... */ comments (Tcl's "." matches newlines, so this spans lines).
+   regsub -all {/\*.*?\*/} $text " " text
+
+   # The leading guard character keeps "pin(" from matching inside "pg_pin(",
+   # and more importantly keeps a plain signal "pin(A)" group from being
+   # harvested as if it were a power pin.
+   foreach {whole pre nm} [regexp -all -inline \
+		{(^|[^A-Za-z0-9_])pg_pin\s*\(\s*"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\)} \
+		$text] {
+      if {[lsearch -exact $names $nm] < 0} {lappend names $nm}
+   }
+   return $names
+}
+
+#----------------------------------------------------------------
 # vibeic fork (D5): mismatch-magnitude ranking.
 #
 # A bare property-error COUNT (E1 summary.property_error_count) tells a
@@ -898,6 +936,7 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    set noflat {}
    set autoglobal 0	;# vibeic fork: -auto-global
    set pgnets {}	;# vibeic fork: -nopower explicit PG-net list
+   set pgpinlibs {}	;# vibeic fork: -pgpin= Liberty files to harvest
    foreach arg $args {
       if {$arg == "-list"} {
 	 puts stdout "Generating list result"
@@ -930,6 +969,17 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
 	 if {[llength $pgnets] > 0} {
 	    puts stdout "Treating power/ground nets as globals: $pgnets"
 	 }
+      } elseif {[string first "-pgpin=" $arg] == 0} {
+	 # vibeic fork (C4): -pgpin=<liberty> -- derive the power/ground net
+	 # names from the pg_pin GROUPS declared in a Liberty file instead of
+	 # hand-listing them with -nopower.  A standard-cell library already
+	 # states its own PG pins, so the caller no longer has to maintain a
+	 # per-PDK power list that silently rots when a library is swapped.
+	 # Only the pg_pin group NAMES are read; no other Liberty content is
+	 # interpreted, and the names still have to correspond by connectivity
+	 # for the compare to pass.
+	 set value [string trim [string range $arg 7 end] \"\{\}]
+	 foreach fn $value {lappend pgpinlibs $fn}
       } elseif {[string first "-noflatten=" $arg] == 0} {
 	 set value [string range $arg 11 end]
 	 # If argument is a filename then read the list of cells from it;
@@ -1055,6 +1105,18 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    }
    foreach nm $pgnets {
       if {[lsearch -exact $globalnets $nm] < 0} {lappend globalnets $nm}
+   }
+   # vibeic fork (C4): fold in the PG-pin names declared by a Liberty library.
+   foreach lib $pgpinlibs {
+      set libpg [netgen::liberty_pg_pins $lib]
+      if {[llength $libpg] > 0} {
+	 puts stdout "Liberty pg_pin globals from $lib: $libpg"
+      } else {
+	 puts stdout "Liberty pg_pin globals from $lib: (none found)"
+      }
+      foreach nm $libpg {
+	 if {[lsearch -exact $globalnets $nm] < 0} {lappend globalnets $nm}
+      }
    }
    if {[llength $globalnets] > 0} {
       puts stdout "Applying global scope to nets: $globalnets"

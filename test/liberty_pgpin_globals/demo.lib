@@ -1,0 +1,51 @@
+/* vibeic fork -- SYNTHETIC Liberty fixture for the C4 pg_pin harvest.
+ *
+ * Hand-written for this regression.  Generic cell and net names only; no
+ * foundry library, no characterization data, nothing PDK-specific.  Only the
+ * pg_pin GROUP NAMES are read by netgen -- the timing/area attributes below
+ * exist purely as realistic noise the parser must ignore.
+ *
+ * DECOY (a): this comment mentions pg_pin(VCOMMENTED) and must NOT be
+ * harvested, which is why Liberty comments are stripped before parsing.
+ */
+library (demo_stdcells) {
+  time_unit : "1ns";
+  voltage_unit : "1V";
+
+  cell (INVX1) {
+    area : 4.0;
+    pg_pin (VPWR) {
+      /* DECOY (b): a scraper that grabs attribute VALUES instead of the group
+       * name would pick up DECOYNET here. */
+      voltage_name : DECOYNET;
+      pg_type : primary_power;
+    }
+    pg_pin (VGND) {
+      voltage_name : DECOYNET;
+      pg_type : primary_ground;
+    }
+    /* DECOY (c): ordinary signal pins.  "pin(" is a suffix of "pg_pin(", so a
+     * loose pattern harvests A and Y as if they were power nets. */
+    pin (A) {
+      direction : input;
+      capacitance : 0.002;
+      related_power_pin : VPWR;
+      related_ground_pin : VGND;
+    }
+    pin (Y) {
+      direction : output;
+      function : "!A";
+      related_power_pin : VPWR;
+    }
+  }
+
+  cell (BUFX2) {
+    area : 6.0;
+    /* DECOY (d): the same PG pins again -- the harvest must de-duplicate
+     * rather than report VPWR/VGND twice. */
+    pg_pin (VPWR) { pg_type : primary_power; }
+    pg_pin (VGND) { pg_type : primary_ground; }
+    pin (A) { direction : input; }
+    pin (Z) { direction : output; function : "A"; }
+  }
+}
