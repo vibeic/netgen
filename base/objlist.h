@@ -327,7 +327,20 @@ extern void AddScaledProperty(struct keyvalue **topptr, char *key, char *value, 
 extern void DeleteProperties(struct keyvalue **topptr);
 extern struct objlist *LinkProperties(char *model, struct keyvalue *topptr);
 
+/* vibeic fork (B4): comparison operators for the predicated device filter. */
+#define FILTER_OP_NONE 0
+#define FILTER_OP_LT   1
+#define FILTER_OP_LE   2
+#define FILTER_OP_GT   3
+#define FILTER_OP_GE   4
+#define FILTER_OP_EQ   5
+#define FILTER_OP_NE   6
+
 extern void ClassDelete(char *class, int file);
+/* vibeic fork (B4): predicated class deletion.  Ops are the FILTER_OP_*	*/
+/* codes defined in objlist.c;  returns the number of instances removed.	*/
+extern int ClassDeleteWhere(char *class, int file, char *key, int op,
+		double value);
 extern void RemoveShorted(char *class, int file);
 extern void CellRehash(char *name, char *newname, int file);
 

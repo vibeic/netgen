@@ -97,6 +97,7 @@ int _netcmp_verify(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netcmp_automorphs(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netcmp_equate(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netcmp_ignore(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
+int _netcmp_filter(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netcmp_permute(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netcmp_property(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
 int _netcmp_exhaustive(ClientData, Tcl_Interp *, int, Tcl_Obj *const objv[]);
@@ -239,6 +240,11 @@ Command netcmp_cmds[] = {
 	{"ignore",		_netcmp_ignore,
 		"class <name>\n   "
 		"class: ignore any instances of class named <name>"},
+	{"filter",		_netcmp_filter,
+		"<model> <property> <lt|le|gt|ge|eq|ne> <value>\n   "
+		"drop only the instances of <model> whose <property> satisfies\n   "
+		"the predicate (e.g. filler caps below a size);  returns the\n   "
+		"exact number of instances removed"},
 		
 	{"permute",		_netcmp_permute,
 		"[transistors|resistors|capacitors|<model>]\n   "
@@ -3162,6 +3168,91 @@ _netcmp_ignore(ClientData clientData,
          IgnoreClass(name, file, IGNORE_SHORTED);
 	 break;
    }
+   return TCL_OK;
+}
+
+/*------------------------------------------------------*/
+/* Function name: _netcmp_filter				*/
+/* Syntax: netgen::filter <model> <property> <op> <value>*/
+/*								*/
+/* vibeic fork (LVS fidelity, B4): declarative dummy /		*/
+/* filler filtering.  "ignore class <model>" drops EVERY	*/
+/* instance of a model, which also drops the real devices	*/
+/* built from that model and does so silently -- the wrong	*/
+/* primitive for filler decaps, antenna diodes and dummies.	*/
+/* This command requires a PROPERTY PREDICATE, so a rule		*/
+/* names what it removes ("capacitors below 2f") instead of	*/
+/* removing a whole model, and it RETURNS THE EXACT COUNT of	*/
+/* instances removed so the relaxation is never invisible.	*/
+/*								*/
+/* A bare model with no predicate is REJECTED: that is the	*/
+/* blanket case, and "ignore class" already exists for callers	*/
+/* who genuinely mean it.					*/
+/*------------------------------------------------------*/
+
+int
+_netcmp_filter(ClientData clientData,
+    Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
+{
+   char *ops[] = {"lt", "le", "gt", "ge", "eq", "ne", NULL};
+   int opcodes[] = {FILTER_OP_LT, FILTER_OP_LE, FILTER_OP_GT,
+		    FILTER_OP_GE, FILTER_OP_EQ, FILTER_OP_NE};
+   int result, opidx, nremoved;
+   int file = -1;
+   double value;
+   struct nlist *np;
+   char *key;
+
+   if (objc != 5) {
+      Tcl_SetResult(interp, "usage: filter <model> <property> "
+		"<lt|le|gt|ge|eq|ne> <value>.  A filter must state a property "
+		"predicate;  use \"ignore class <model>\" to drop a whole "
+		"model deliberately.", NULL);
+      return TCL_ERROR;
+   }
+
+   result = CommonParseCell(interp, objv[1], &np, &file);
+   if (result != TCL_OK) return result;
+
+   key = Tcl_GetString(objv[2]);
+   if (key == NULL || *key == '\0') {
+      Tcl_SetResult(interp, "filter: empty property name.", NULL);
+      return TCL_ERROR;
+   }
+   if (Tcl_GetIndexFromObj(interp, objv[3], (const char **)ops, "operator",
+		0, &opidx) != TCL_OK)
+      return TCL_ERROR;
+   if (Tcl_GetDoubleFromObj(interp, objv[4], &value) != TCL_OK)
+      return TCL_ERROR;
+
+   nremoved = ClassDeleteWhere(np->name, file, key, opcodes[opidx], value);
+
+   /* Record the rule and its EXACT effect on the Tcl list ::netgen::filter_log */
+   /* so the LVS report can publish what was dropped.  A filter that relaxes    */
+   /* the comparison invisibly is worse than no filter at all.                  */
+   {
+      Tcl_Obj *rec, *log, *var;
+      rec = Tcl_NewListObj(0, NULL);
+      Tcl_ListObjAppendElement(interp, rec, Tcl_NewStringObj(np->name, -1));
+      Tcl_ListObjAppendElement(interp, rec, Tcl_NewStringObj(key, -1));
+      Tcl_ListObjAppendElement(interp, rec, Tcl_NewStringObj(ops[opidx], -1));
+      Tcl_ListObjAppendElement(interp, rec, Tcl_NewDoubleObj(value));
+      Tcl_ListObjAppendElement(interp, rec, Tcl_NewIntObj(file));
+      Tcl_ListObjAppendElement(interp, rec, Tcl_NewIntObj(nremoved));
+
+      var = Tcl_NewStringObj("netgen::filter_log", -1);
+      Tcl_IncrRefCount(var);
+      log = Tcl_ObjGetVar2(interp, var, NULL, TCL_GLOBAL_ONLY);
+      if (log == NULL)
+	 log = Tcl_NewListObj(0, NULL);
+      else
+	 log = Tcl_DuplicateObj(log);
+      Tcl_ListObjAppendElement(interp, log, rec);
+      Tcl_ObjSetVar2(interp, var, NULL, log, TCL_GLOBAL_ONLY);
+      Tcl_DecrRefCount(var);
+   }
+
+   Tcl_SetObjResult(interp, Tcl_NewIntObj(nremoved));
    return TCL_OK;
 }
 

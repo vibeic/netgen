@@ -429,6 +429,23 @@ proc netgen::localize_pin_mismatch {lvs_final fnum2 cell2} {
    return $out
 }
 
+# vibeic fork (B4): JSON array body for the device-filter log.  Each record is
+# {model property op value file removed}.  Publishing the EXACT count is the
+# whole point: a filter relaxes what LVS compares, so it must never be silent.
+proc netgen::json_filters {records} {
+   set out {}
+   foreach r $records {
+      lassign $r model key op value file removed
+      lappend out "    \{\"model\": \"[netgen::json_escape $model]\",\
+ \"property\": \"[netgen::json_escape $key]\",\
+ \"op\": \"[netgen::json_escape $op]\",\
+ \"value\": $value,\
+ \"file\": $file,\
+ \"removed\": $removed\}"
+   }
+   return [join $out ",\n"]
+}
+
 # JSON array body for localize_pin_mismatch records.
 proc netgen::json_pinfaults {records} {
    set out {}
@@ -597,7 +614,7 @@ proc netgen::json_propmm {records} {
 # "Final result:" line had to be regex-scraped before).
 #----------------------------------------------------------------
 
-proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""} {properr {}} {matcherr {}} {shorts {}} {opens {}} {propmm {}} {pinfaults {}}} {
+proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""} {properr {}} {matcherr {}} {shorts {}} {opens {}} {propmm {}} {pinfaults {}} {filters {}}} {
    set pidx [string last . $filename]
    set jsonname [string replace $filename $pidx end ".json"]
    if {![catch {open $jsonname w} fjson]} {
@@ -664,6 +681,12 @@ proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""}
       puts $fjson "  \"opens\": \[[expr {$openbody eq {} ? {} : "\n$openbody\n  "}]\],"
       # vibeic fork (A10): which top-level pins a near-miss left uncorresponded,
       # and whether they form a swap (same names on both sides).
+      # vibeic fork (B4): what the declared device filters actually removed.
+      set filtbody [netgen::json_filters $filters]
+      set filttotal 0
+      foreach r $filters {incr filttotal [lindex $r 5]}
+      puts $fjson "  \"filtered_devices\": \{\"total\": $filttotal, \"rules\":\
+ \[[expr {$filtbody eq {} ? {} : "\n$filtbody\n  "}]\]\},"
       set pinbody [netgen::json_pinfaults $pinfaults]
       puts $fjson "  \"pin_mismatches\": \[[expr {$pinbody eq {} ? {} : "\n$pinbody\n  "}]\],"
       # vibeic fork (D5): magnitude-ranked property-mismatch list -- the worst
@@ -1176,6 +1199,8 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    # are matched implicitly across the hierarchy, so this reconciles a netlist
    # that declares its power nets ".global" (or carries no power at all) with
    # one that does not.
+   # vibeic fork (B4): each compare reports only the filters IT declared.
+   set ::netgen::filter_log {}
    set globalnets {}
    if {$autoglobal} {
       foreach fn [list $file1 $file2] {
@@ -1524,6 +1549,15 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       netgen::log put "\nNetlist open: in cell '$ocell' net \{$oc1\} appears\
  split (corresponds to \{$oc2\})."
    }
+   # vibeic fork (B4): say in the human log exactly what each declared filter
+   # removed, so the relaxation is visible next to the verdict it enabled.
+   set filters {}
+   catch {set filters $::netgen::filter_log}
+   foreach fr $filters {
+      lassign $fr fmodel fkey fop fval ffile fremoved
+      netgen::log put "\nDevice filter: $fremoved instance(s) of model '$fmodel'\
+ removed where $fkey $fop $fval (file $ffile)."
+   }
    # vibeic fork (A10): turn "Top level cell failed pin matching" into the
    # specific pins that failed, and say when they are merely swapped.
    set pinfaults [netgen::localize_pin_mismatch $lvs_final $fnum2 $cell2]
@@ -1560,7 +1594,7 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    puts stdout "LVS Done."
    if {$dojson == 1} {
       netgen::convert_to_json $logfile $lvs_final $lvs_verdict $lvs_reason \
-		$properr $matcherr $shorts $opens $propmm $pinfaults
+		$properr $matcherr $shorts $opens $propmm $pinfaults $filters
    } elseif {$dolist == 1} {
       return $lvs_final
    }

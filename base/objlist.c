@@ -499,6 +499,86 @@ void RemoveShorted(char *class, int file)
 /* parent cell if it connected to nothing other than the	*/
 /* deleted instance.						*/
 
+/*--------------------------------------------------------------*/
+/* vibeic fork (LVS fidelity, B4): declarative device filtering.	*/
+/*								*/
+/* "ignore class <model>" removes EVERY instance of a model --	*/
+/* a blanket filter, which is exactly the wrong primitive for	*/
+/* dropping fillers and dummies: it also removes the real	*/
+/* devices built from the same model, and it does so silently.	*/
+/* These globals attach an optional PROPERTY PREDICATE to the	*/
+/* deletion, so a rule can say "drop capacitors whose c is below	*/
+/* 2f" and leave every larger capacitor alone.			*/
+/*								*/
+/* Deliberately conservative: an instance that does not carry	*/
+/* the named property at all is NOT deleted.  A filter must say	*/
+/* what it removes, and something with no value to test has not	*/
+/* been shown to be a dummy.					*/
+/*								*/
+/* FilterDeleteCount reports exactly how many instances a rule	*/
+/* removed, so the caller can publish the count instead of	*/
+/* relaxing the comparison invisibly.				*/
+/*--------------------------------------------------------------*/
+
+static char  *FilterPropKey = NULL;
+static int    FilterPropOp = FILTER_OP_NONE;
+static double FilterPropValue = 0.0;
+int FilterDeleteCount = 0;
+
+/* Does this instance satisfy the active property predicate?  With no	*/
+/* predicate set every instance of the class qualifies, which is the	*/
+/* historical "ignore class" behaviour.					*/
+
+static int instance_prop_matches(struct objlist *ob)
+{
+   struct objlist *obn;
+   struct valuelist *vl;
+   int p, found = 0;
+   double v = 0.0;
+
+   if (FilterPropKey == NULL) return 1;
+
+   /* Pins and PROPERTY records following the FIRSTPIN belong to this	*/
+   /* instance;  anything else starts the next object.			*/
+   for (obn = ob->next; obn != NULL; obn = obn->next) {
+      if (obn->type == PROPERTY) {
+	 for (p = 0;; p++) {
+	    vl = &(obn->instance.props[p]);
+	    if (vl->type == PROP_ENDLIST) break;
+	    if (vl->key == NULL) continue;
+	    if (strcmp(vl->key, FilterPropKey)) continue;
+	    if (vl->type == PROP_DOUBLE || vl->type == PROP_VALUE) {
+	       v = vl->value.dval;
+	       found = 1;
+	    }
+	    else if (vl->type == PROP_INTEGER) {
+	       v = (double)vl->value.ival;
+	       found = 1;
+	    }
+	 }
+      }
+      /* Pins of this instance have type > FIRSTPIN.  Anything else -- the	*/
+      /* next instance's FIRSTPIN, a node, or a port -- ends this instance.	*/
+      /* (Same rule deleteclass uses to walk an instance's entries;  testing	*/
+      /* "< FIRSTPIN" instead would run straight past the next FIRSTPIN and	*/
+      /* read a later instance's properties.)					*/
+      else if (obn->type <= FIRSTPIN) break;
+   }
+
+   /* No such property on this instance -> not demonstrably a dummy. */
+   if (!found) return 0;
+
+   switch (FilterPropOp) {
+      case FILTER_OP_LT: return (v <  FilterPropValue);
+      case FILTER_OP_LE: return (v <= FilterPropValue);
+      case FILTER_OP_GT: return (v >  FilterPropValue);
+      case FILTER_OP_GE: return (v >= FilterPropValue);
+      case FILTER_OP_EQ: return (v == FilterPropValue);
+      case FILTER_OP_NE: return (v != FilterPropValue);
+   }
+   return 1;
+}
+
 int deleteclass(struct hashlist *p, int file)
 {
    struct nlist *ptr;
@@ -522,7 +602,11 @@ int deleteclass(struct hashlist *p, int file)
    for (ob = ptr->cell; ob != NULL;) {
       nob = ob->next;
       if ((ob->type == FIRSTPIN) && (ob->model.class != NULL)) {
-	 if ((*matchfunc)(ob->model.class, OldCell->name)) {
+	 /* vibeic fork (B4): the class must match AND, when a rule supplies	*/
+	 /* one, the instance must satisfy the property predicate.		*/
+	 if ((*matchfunc)(ob->model.class, OldCell->name) &&
+			instance_prop_matches(ob)) {
+	    FilterDeleteCount++;
 	    HashDelete(ob->instance.name, &(ptr->instdict));
 	    while (1) {
 	       if (ob->type >= FIRSTPIN)
@@ -580,7 +664,37 @@ void ClassDelete(char *class, int file)
       OldCell = LookupCellFile(class, file);
 
    if (OldCell == NULL) return;
+   FilterPropKey = NULL;		/* vibeic fork (B4): no predicate */
+   FilterPropOp = FILTER_OP_NONE;
    RecurseCellFileHashTable(deleteclass, file);
+}
+
+/*--------------------------------------------------------------*/
+/* vibeic fork (LVS fidelity, B4): delete only the instances of	*/
+/* "class" whose property "key" satisfies "op value".  Returns	*/
+/* the number of instances actually removed, so the caller can	*/
+/* publish an exact count rather than relax the comparison	*/
+/* invisibly.  A NULL key falls back to deleting the whole	*/
+/* class, i.e. the historical ClassDelete behaviour.		*/
+/*--------------------------------------------------------------*/
+
+int ClassDeleteWhere(char *class, int file, char *key, int op, double value)
+{
+   if (file == -1)
+      OldCell = LookupCell(class);
+   else
+      OldCell = LookupCellFile(class, file);
+
+   if (OldCell == NULL) return 0;
+
+   FilterPropKey = key;
+   FilterPropOp = op;
+   FilterPropValue = value;
+   FilterDeleteCount = 0;
+   RecurseCellFileHashTable(deleteclass, file);
+   FilterPropKey = NULL;
+   FilterPropOp = FILTER_OP_NONE;
+   return FilterDeleteCount;
 }
 
 /* Find all instances of the cell named "name" in the database, and 	*/

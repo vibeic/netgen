@@ -1,0 +1,14 @@
+* vibeic fork B4 -- PROVEN-NEGATIVE (b), the sharp one: the 3f capacitor is
+* MISSING.  It is the same model as a filler and only just above the 2f
+* threshold, so a filter even slightly too wide would swallow it and hide this
+* defect.  With the declared filter it must STILL mismatch.
+.subckt dut a y
+Mp0 y a VDD VDD pmos w=1u l=0.15u
+Mn0 y a VSS VSS nmos w=1u l=0.15u
+Cfill1 VDD VSS 1f
+Cfill2 VDD VSS 1f
+Cfill3 VDD VSS 1f
+Cfill4 VDD VSS 1f
+Cfill5 VDD VSS 1f
+Creal y VSS 10f
+.ends

@@ -1,0 +1,14 @@
+* vibeic fork B4 -- LAYOUT differing ONLY in filler count (2 -> 5).  Every real
+* device is present and identical.  Without a filter this MISMATCHes purely on
+* the fillers;  with "filter c value lt 2f" it must MATCH.
+.subckt dut a y
+Mp0 y a VDD VDD pmos w=1u l=0.15u
+Mn0 y a VSS VSS nmos w=1u l=0.15u
+Cfill1 VDD VSS 1f
+Cfill2 VDD VSS 1f
+Cfill3 VDD VSS 1f
+Cfill4 VDD VSS 1f
+Cfill5 VDD VSS 1f
+Csmall y VSS 3f
+Creal y VSS 10f
+.ends

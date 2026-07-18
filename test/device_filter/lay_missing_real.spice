@@ -1,0 +1,13 @@
+* vibeic fork B4 -- PROVEN-NEGATIVE (a): the unambiguously real 10f capacitor
+* is MISSING.  Fillers still differ (2 -> 5).  Under the correct filter the
+* real device is untouched, so its absence must STILL be a mismatch.
+.subckt dut a y
+Mp0 y a VDD VDD pmos w=1u l=0.15u
+Mn0 y a VSS VSS nmos w=1u l=0.15u
+Cfill1 VDD VSS 1f
+Cfill2 VDD VSS 1f
+Cfill3 VDD VSS 1f
+Cfill4 VDD VSS 1f
+Cfill5 VDD VSS 1f
+Csmall y VSS 3f
+.ends
