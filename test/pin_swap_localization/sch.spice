@@ -1,0 +1,10 @@
+* A10 probe -- schematic. nx and ny carry DIFFERENT fanout so they are not
+* interchangeable by symmetry: nx = 2 gates + 1 drain, ny = 1 gate + 2 drains.
+.subckt dut P1 P2 P3
+M1 P1 nx P1 P1 nmos
+M2 nx P2 P2 P2 nmos
+M3 P3 nx P3 P3 nmos
+M4 ny P1 P1 P1 nmos
+M5 P2 ny P2 P2 nmos
+M6 ny P3 P3 P3 nmos
+.ends

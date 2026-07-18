@@ -356,6 +356,93 @@ proc netgen::json_netfaults {records} {
 }
 
 #----------------------------------------------------------------
+# vibeic fork (LVS fidelity, A10): name the pins a near-miss left unmatched.
+#
+# When the interior partition converges but the top-level ports do not line
+# up, netgen ends with "Top level cell failed pin matching" -- true, but it
+# does not say WHICH pins, and the machine report says nothing at all.  The
+# commonest cause is a swap: two nets crossed somewhere, so each side still
+# HAS both port names, they just correspond to the wrong partners.
+#
+# The evidence is already in the per-cell `pins` fragment: entries whose ckt2
+# slot is the placeholder are the ckt1 ports that found no partner, and the
+# ckt2 ports left over after removing the ones that did match are their
+# counterparts.  When those two sets hold the SAME names, every port exists on
+# both sides and only the correspondence is wrong -- that is a swap, and we
+# can name it.  When the sets differ the ports genuinely are not the same set,
+# which is a different fault, so we report the unmatched names plainly instead
+# of calling it a swap.
+#
+# Reads only the pins fragment plus the cell's own port list, so it cannot
+# disagree with the verdict: pins that matched are never reported.
+#
+# Returns a list of {cell kind {ckt1 pins...} {ckt2 pins...}} where kind is
+# "swap" or "unmatched".
+#----------------------------------------------------------------
+proc netgen::localize_pin_mismatch {lvs_final fnum2 cell2} {
+   set out {}
+   set ph "(no matching pin)"
+   foreach circuit $lvs_final {
+      set cellname "?"
+      set pins {}
+      foreach {key value} $circuit {
+         switch $key {
+            name { set cellname [lindex $value 0] }
+            pins { set pins $value }
+         }
+      }
+      if {[llength $pins] < 2} continue
+      set p1 [lindex $pins 0]
+      set p2 [lindex $pins 1]
+
+      # ckt1 ports with no partner, and the ckt2 ports that DID find one.
+      set unmatched1 {}
+      set matched2 {}
+      foreach a $p1 b $p2 {
+         if {$a eq "" && $b eq ""} continue
+         if {$b eq $ph} {
+            if {$a ne "" && $a ne $ph} {lappend unmatched1 $a}
+         } elseif {$b ne ""} {
+            lappend matched2 $b
+         }
+      }
+      if {[llength $unmatched1] < 2} continue
+
+      # Whatever ckt2 ports are left over are the counterparts.
+      if {[catch {netgen::ports "$fnum2 $cellname" -list} allports2]} continue
+      set unmatched2 {}
+      foreach nm $allports2 {
+         if {[lsearch -exact $matched2 $nm] < 0} {lappend unmatched2 $nm}
+      }
+      if {[llength $unmatched2] < 2} continue
+
+      # Same names on both sides => the ports exist, only the correspondence
+      # is wrong.  That is a swap; anything else is reported without the label.
+      set s1 [lsort $unmatched1]
+      set s2 [lsort $unmatched2]
+      if {$s1 eq $s2} {
+         lappend out [list $cellname swap $unmatched1 $unmatched2]
+      } else {
+         lappend out [list $cellname unmatched $unmatched1 $unmatched2]
+      }
+   }
+   return $out
+}
+
+# JSON array body for localize_pin_mismatch records.
+proc netgen::json_pinfaults {records} {
+   set out {}
+   foreach r $records {
+      lassign $r cell kind c1 c2
+      lappend out "    \{\"cell\": \"[netgen::json_escape $cell]\",\
+ \"kind\": \"[netgen::json_escape $kind]\",\
+ \"ckt1_pins\": \[[netgen::json_strlist $c1]\],\
+ \"ckt2_pins\": \[[netgen::json_strlist $c2]\]\}"
+   }
+   return [join $out ",\n"]
+}
+
+#----------------------------------------------------------------
 # vibeic fork (LVS fidelity, C4): derive power/ground globals from the pg_pin
 # groups a Liberty library already declares, instead of making the caller
 # hand-maintain a -nopower list that rots whenever the library is swapped.
@@ -510,7 +597,7 @@ proc netgen::json_propmm {records} {
 # "Final result:" line had to be regex-scraped before).
 #----------------------------------------------------------------
 
-proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""} {properr {}} {matcherr {}} {shorts {}} {opens {}} {propmm {}}} {
+proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""} {properr {}} {matcherr {}} {shorts {}} {opens {}} {propmm {}} {pinfaults {}}} {
    set pidx [string last . $filename]
    set jsonname [string replace $filename $pidx end ".json"]
    if {![catch {open $jsonname w} fjson]} {
@@ -575,6 +662,10 @@ proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""}
       set openbody  [netgen::json_netfaults $opens]
       puts $fjson "  \"shorts\": \[[expr {$shortbody eq {} ? {} : "\n$shortbody\n  "}]\],"
       puts $fjson "  \"opens\": \[[expr {$openbody eq {} ? {} : "\n$openbody\n  "}]\],"
+      # vibeic fork (A10): which top-level pins a near-miss left uncorresponded,
+      # and whether they form a swap (same names on both sides).
+      set pinbody [netgen::json_pinfaults $pinfaults]
+      puts $fjson "  \"pin_mismatches\": \[[expr {$pinbody eq {} ? {} : "\n$pinbody\n  "}]\],"
       # vibeic fork (D5): magnitude-ranked property-mismatch list -- the worst
       # out-of-spec device first, so triage sees "M2.w is 4u off (400%)"
       # instead of only a property_error_count.  The array is sorted by
@@ -1433,6 +1524,20 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       netgen::log put "\nNetlist open: in cell '$ocell' net \{$oc1\} appears\
  split (corresponds to \{$oc2\})."
    }
+   # vibeic fork (A10): turn "Top level cell failed pin matching" into the
+   # specific pins that failed, and say when they are merely swapped.
+   set pinfaults [netgen::localize_pin_mismatch $lvs_final $fnum2 $cell2]
+   foreach pf $pinfaults {
+      lassign $pf pcell pkind pc1 pc2
+      if {$pkind eq "swap"} {
+	 netgen::log put "\nPin swap: in cell '$pcell' pins \{$pc1\} did not\
+ correspond; both circuits carry the same pin names, so the connections are\
+ swapped (ckt2 order \{$pc2\})."
+      } else {
+	 netgen::log put "\nPin mismatch: in cell '$pcell' ckt1 pins \{$pc1\}\
+ found no counterpart (ckt2 has \{$pc2\})."
+      }
+   }
    # vibeic fork (D5): rank the device property mismatches by magnitude and
    # name the worst offender in the text log too, so the human "Final result:"
    # area and the JSON agree on which device is furthest out of spec.
@@ -1455,7 +1560,7 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    puts stdout "LVS Done."
    if {$dojson == 1} {
       netgen::convert_to_json $logfile $lvs_final $lvs_verdict $lvs_reason \
-		$properr $matcherr $shorts $opens $propmm
+		$properr $matcherr $shorts $opens $propmm $pinfaults
    } elseif {$dolist == 1} {
       return $lvs_final
    }

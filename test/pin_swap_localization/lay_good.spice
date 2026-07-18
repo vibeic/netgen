@@ -1,0 +1,9 @@
+* A10 probe -- clean layout, identical to the schematic.
+.subckt dut P1 P2 P3
+M1 P1 nx P1 P1 nmos
+M2 nx P2 P2 P2 nmos
+M3 P3 nx P3 P3 nmos
+M4 ny P1 P1 P1 nmos
+M5 P2 ny P2 P2 nmos
+M6 ny P3 P3 P3 nmos
+.ends

@@ -1,0 +1,11 @@
+* vibeic fork A10 -- layout whose port SET genuinely differs: P3 is renamed to
+* PZ.  The unmatched pins are then NOT the same names on both sides, so the
+* localizer must report a plain pin mismatch and must NOT call it a swap.
+.subckt dut P1 P2 PZ
+M1 P1 nx P1 P1 nmos
+M2 nx P2 P2 P2 nmos
+M3 PZ ny PZ PZ nmos
+M4 ny P1 P1 P1 nmos
+M5 P2 ny P2 P2 nmos
+M6 nx PZ PZ PZ nmos
+.ends

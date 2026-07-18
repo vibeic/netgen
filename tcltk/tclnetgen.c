@@ -2004,13 +2004,18 @@ _netgen_ports(ClientData clientData,
       char *opt = Tcl_GetString(objv[2]);
       if (!strcmp(opt, "-count") || !strcmp(opt, "-quiet"))
 	 doquiet = 1;
+      /* vibeic fork (A10): "-list" returns the genuine (non-proxy) port NAMES */
+      /* as a Tcl list.  Naming which pins failed to correspond needs the      */
+      /* cell's port list, and until now Tcl could only obtain a count.        */
+      else if (!strcmp(opt, "-list"))
+	 doquiet = 2;
       else {
-	 Tcl_WrongNumArgs(interp, 1, objv, "valid_cellname [-count]");
+	 Tcl_WrongNumArgs(interp, 1, objv, "valid_cellname [-count|-list]");
 	 return TCL_ERROR;
       }
    }
    else if (objc != 2) {
-      Tcl_WrongNumArgs(interp, 1, objv, "valid_cellname [-count]");
+      Tcl_WrongNumArgs(interp, 1, objv, "valid_cellname [-count|-list]");
       return TCL_ERROR;
    }
 
@@ -2018,8 +2023,19 @@ _netgen_ports(ClientData clientData,
    if (result != TCL_OK) return result;
    repstr = np->name;
 
-   if (!doquiet)
+   if (doquiet == 0)
       PrintPortsInCell(repstr, filenum);
+
+   if (doquiet == 2) {
+      struct objlist *ob;
+      Tcl_Obj *plist = Tcl_NewListObj(0, NULL);
+      for (ob = np->cell; ob != NULL; ob = ob->next)
+	 if (IsNonProxyPort(ob))
+	    Tcl_ListObjAppendElement(interp, plist,
+			Tcl_NewStringObj(ob->name, -1));
+      Tcl_SetObjResult(interp, plist);
+      return TCL_OK;
+   }
 
    /* vibeic fork: report the number of *genuine* (non-proxy) ports.  netgen  */
    /* synthesises a single PROXY "(no pins)" port for a subcircuit declared   */

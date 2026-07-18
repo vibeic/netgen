@@ -1,0 +1,12 @@
+* A10 probe -- layout with ONE terminal swapped between nx and ny: M3's gate
+* goes to ny instead of nx, and M6's drain goes to nx instead of ny.  Device
+* and net COUNTS are identical; only the connectivity is wrong, so the two
+* nets are near-misses rather than a short or an open.
+.subckt dut P1 P2 P3
+M1 P1 nx P1 P1 nmos
+M2 nx P2 P2 P2 nmos
+M3 P3 ny P3 P3 nmos
+M4 ny P1 P1 P1 nmos
+M5 P2 ny P2 P2 nmos
+M6 nx P3 P3 P3 nmos
+.ends
