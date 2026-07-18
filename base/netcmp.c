@@ -4153,6 +4153,74 @@ unsigned long NodeHash(struct Node *N)
   return(hashval);
 }
 
+/*--------------------------------------------------------------*/
+/* vibeic fork (LVS fidelity, E4): partition-refinement trace.	*/
+/*								*/
+/* When a compare fails, netgen says the netlists do not match	*/
+/* and prints the surviving illegal class -- but not HOW the	*/
+/* refinement got there, so "why did these two nets never	*/
+/* separate" is answered by reading the algorithm rather than	*/
+/* the tool.  Setting NETCMP_DEBUG=1 in the environment makes	*/
+/* Iterate() narrate each refinement pass (class counts, new	*/
+/* fractures, how many classes are still illegal) and, at	*/
+/* convergence, name the nets left in each unresolved class	*/
+/* with the fanout degree that failed to separate them.		*/
+/*								*/
+/* Purely additive observability: it reads the same partition	*/
+/* state the verdict is computed from and writes nothing back,	*/
+/* and with NETCMP_DEBUG unset it emits nothing at all.		*/
+/*--------------------------------------------------------------*/
+
+static int NetCmpDebug = -1;
+
+int netcmp_debug_enabled(void)
+{
+  if (NetCmpDebug < 0) {
+    char *env = getenv("NETCMP_DEBUG");
+    NetCmpDebug = (env != NULL && *env != '\0' && strcmp(env, "0")) ? 1 : 0;
+  }
+  return NetCmpDebug;
+}
+
+/* Number of device terminals a net connects to -- the fanout degree that	*/
+/* the refinement uses (via NodeHash) to tell two nets apart.			*/
+static int NodeFanoutDegree(struct Node *N)
+{
+  int deg = 0;
+  struct ElementList *EL;
+  for (EL = N->elementlist; EL != NULL; EL = EL->next) deg++;
+  return deg;
+}
+
+static void DumpUnresolvedClasses(void)
+{
+  struct NodeClass *NC;
+  struct Node *N;
+  int nbad = 0;
+
+  for (NC = NodeClasses; NC != NULL; NC = NC->next)
+    if (!(NC->legalpartition)) nbad++;
+
+  fprintf(stderr, "NETCMP_DEBUG: converged after %d iteration(s); "
+		"unresolved net classes: %d\n", Iterations, nbad);
+
+  for (NC = NodeClasses; NC != NULL; NC = NC->next) {
+    if (NC->legalpartition) continue;
+    fprintf(stderr, "NETCMP_DEBUG: unresolved class (%d nets) ckt1 = {",
+		NC->count);
+    for (N = NC->nodes; N != NULL; N = N->next)
+      if (N->graph == Circuit1->file)
+	fprintf(stderr, " %s(%d)", (N->object == NULL) ? "(unknown)" :
+			N->object->name, NodeFanoutDegree(N));
+    fprintf(stderr, " } ckt2 = {");
+    for (N = NC->nodes; N != NULL; N = N->next)
+      if (N->graph != Circuit1->file)
+	fprintf(stderr, " %s(%d)", (N->object == NULL) ? "(unknown)" :
+			N->object->name, NodeFanoutDegree(N));
+    fprintf(stderr, " }\n");
+  }
+}
+
 int Iterate(void)
 /* does one iteration, and returns TRUE if we are done */
 {
@@ -4198,6 +4266,20 @@ int Iterate(void)
   }
   notdone = notdone | FractureNodeClass(&NodeClasses);
 
+  /* vibeic fork (E4): narrate this refinement pass, and when the fixpoint	*/
+  /* is reached name the nets that never separated.				*/
+  if (netcmp_debug_enabled()) {
+    int nec = 0, nnc = 0, nbad = 0;
+    for (EC = ElementClasses; EC != NULL; EC = EC->next) nec++;
+    for (NC = NodeClasses; NC != NULL; NC = NC->next) {
+      nnc++;
+      if (!(NC->legalpartition)) nbad++;
+    }
+    fprintf(stderr, "NETCMP_DEBUG: iteration %d: element classes = %d, "
+		"net classes = %d, new fractures = %d, illegal net classes = %d\n",
+		Iterations, nec, nnc, NewFracturesMade, nbad);
+    if (!notdone) DumpUnresolvedClasses();
+  }
 
 #if 0
   if (NewFracturesMade) Printf("New fractures made;   ");

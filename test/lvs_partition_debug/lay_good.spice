@@ -1,0 +1,17 @@
+* vibeic fork LVS open localization (G2) -- CLEAN layout.
+*
+* Identical to sch.spice: Structure A keeps na1, nb1 distinct and Structure B
+* keeps the single net nab2.  LVS matches, and G2 reports zero shorts and zero
+* opens (the repaired version of lay_mixed.spice -- proven-negative).
+.subckt dut P1 P2 P3 P4 Q1 Q2 Q3 Q4 Q5 Q6
+M1 P1 na1 P1 P1 nmos
+M2 na1 P2 P2 P2 nmos
+M3 P3 nb1 P3 P3 nmos
+M4 nb1 P4 P4 P4 nmos
+M5 Q1 nab2 Q1 Q1 nmos
+M6 nab2 Q2 Q2 Q2 nmos
+M7 Q3 nab2 Q3 Q3 nmos
+M8 nab2 Q4 Q4 Q4 nmos
+M9 Q5 nab2 Q5 Q5 nmos
+M10 nab2 Q6 Q6 Q6 nmos
+.ends
