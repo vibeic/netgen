@@ -1,0 +1,10 @@
+* layout: SAME topology, globals RENAMED to VPWR / VGND
+.global VPWR VGND
+.subckt inv A Y
+Mp Y A VPWR VPWR pmos w=1u l=0.15u
+Mn Y A VGND VGND nmos w=1u l=0.15u
+.ends
+.subckt top in out
+X0 in mid inv
+X1 mid out inv
+.ends

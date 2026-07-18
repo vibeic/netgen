@@ -998,6 +998,12 @@ void ConvertGlobals(char *name, int filenum)
 	 NewObj->type = PORT;
 	 NewObj->node = globalnet;
 	 NewObj->model.port = -1;
+	 /* vibeic (LVS fidelity): mark this port as promoted from a global	*/
+	 /* net.  This is the single site where a global becomes a port, so	*/
+	 /* the flag reaches every global-derived port across the hierarchy.	*/
+	 /* MatchPins uses it to accept a connectivity-corresponded global	*/
+	 /* whose name was renamed by extraction (e.g. VDD vs VPWR).		*/
+	 NewObj->flags |= PORT_GLOBAL;
 	 NewObj->instance.name = (ObjList->instance.name) ?
 			strsave(ObjList->instance.name) : NULL;
 	 NewObj->name = (ObjList->name) ? strsave(ObjList->name) : NULL;

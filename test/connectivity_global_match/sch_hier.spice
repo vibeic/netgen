@@ -1,0 +1,10 @@
+* schematic: globals named VDD / VSS
+.global VDD VSS
+.subckt inv A Y
+Mp Y A VDD VDD pmos w=1u l=0.15u
+Mn Y A VSS VSS nmos w=1u l=0.15u
+.ends
+.subckt top in out
+X0 in mid inv
+X1 mid out inv
+.ends

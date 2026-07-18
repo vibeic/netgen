@@ -7748,18 +7748,48 @@ int MatchPins(struct nlist *tc1, struct nlist *tc2, int dolist)
 				  }
 			      }
 			      if (ob3 == NULL) {
-				 if (Debug == 0) {
-				    if (ob2->model.port == -1)
-				       output_string_right(ostr, "%s **Mismatch**",
+				 /* vibeic (LVS fidelity): connectivity-based
+				  * global correspondence.  ob1 and ob2 sit on
+				  * the position-matched nodes obn/obp of the
+				  * SAME NodeClass NC, so the partition has
+				  * already proven them electrically equivalent
+				  * by device-terminal fanout.  When both are
+				  * ports promoted from a global net (power /
+				  * ground) whose name was renamed by extraction
+				  * (VDD vs VPWR), accept the connectivity match
+				  * instead of a name-only **Mismatch**.  This
+				  * can never leak a false match: a global whose
+				  * fanout is NOT isomorphic lands in a different
+				  * NodeClass, so ob1/ob2 are never corresponded
+				  * here and the mismatch below still fires.
+				  */
+				 if ((ob1->flags & PORT_GLOBAL) &&
+					(ob2->flags & PORT_GLOBAL)) {
+				    if (Debug == 0)
+				       output_string_right(ostr,
+						"%s (global, matched by connectivity)",
 						ob2->name);
 				    else
-				       output_string_right(ostr, "%s", "(no matching pin)");
+				       Fprintf(stdout, "Circuit %s global \"%s\""
+						" = cell %s global \"%s\""
+						" (matched by connectivity)\n",
+						tc1->name, ob1->name,
+						tc2->name, ob2->name);
 				 }
-				 nomatch = TRUE;
-				 /* Pins with different names are on different nets,
-				  * so this should trigger an error return code.
-				  */
-				 result = 0;
+				 else {
+				    if (Debug == 0) {
+				       if (ob2->model.port == -1)
+					  output_string_right(ostr, "%s **Mismatch**",
+						   ob2->name);
+				       else
+					  output_string_right(ostr, "%s", "(no matching pin)");
+				    }
+				    nomatch = TRUE;
+				    /* Pins with different names are on different nets,
+				     * so this should trigger an error return code.
+				     */
+				    result = 0;
+				 }
 			      }
 			   }
 

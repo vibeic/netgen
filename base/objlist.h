@@ -29,6 +29,11 @@
 #define PROXY (0)		/* Used in model.port record of ports */
 
 #define NO_CONNECT	1	/* Use in object list to flag an isolated net */
+#define PORT_GLOBAL	2	/* Port was promoted from a global net (power/	*/
+				/* ground). vibeic (LVS fidelity): lets MatchPins*/
+				/* accept a global whose NODE is already	*/
+				/* corresponded by the connectivity partition	*/
+				/* even when its NAME was renamed by extraction.*/
 
 /* Lists of device properties.  Order is defined at the time of	*/
 /* the cell definition; values are sorted at the time instances	*/
