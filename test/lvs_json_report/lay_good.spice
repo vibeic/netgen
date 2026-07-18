@@ -1,0 +1,5 @@
+* MATCHING layout netlist: identical topology + device properties.
+.subckt inv in out VDD VSS
+Mp0 out in VDD VDD pmos w=2u l=0.15u
+Mn0 out in VSS VSS nmos w=1u l=0.15u
+.ends

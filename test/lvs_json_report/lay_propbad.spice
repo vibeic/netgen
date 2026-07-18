@@ -1,0 +1,9 @@
+* PROPERTY-ERROR case: identical topology + connectivity, but the NMOS width
+* is 4u instead of 1u -- far beyond the tolerance set in setup.tcl.  The
+* circuits are topologically isomorphic yet MUST NOT be reported as a bare
+* "match": the verdict has to be "mismatch" and the JSON must carry the
+* property error (property_error_count > 0).
+.subckt inv in out VDD VSS
+Mp0 out in VDD VDD pmos w=2u l=0.15u
+Mn0 out in VSS VSS nmos w=4u l=0.15u
+.ends

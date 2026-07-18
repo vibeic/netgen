@@ -26,14 +26,97 @@ foreach i $nlist {
 load TCL_DIR/tclnetgenSHDLIB_EXT
 
 #----------------------------------------------------------------
-# Convert LVS list result into a JSON file 
+# vibeic fork (E1): minimal JSON string helpers.  Reasons and cell
+# names are simple ASCII, but escape backslash and double-quote so a
+# stray delimiter can never produce malformed JSON.
 #----------------------------------------------------------------
 
-proc netgen::convert_to_json {filename lvs_final} {
+proc netgen::json_escape {s} {
+   set s [string map [list \\ {\\}] $s]
+   set s [string map [list \" {\"}] $s]
+   return $s
+}
+
+proc netgen::json_strlist {lst} {
+   set out {}
+   foreach e $lst {
+      lappend out "\"[netgen::json_escape $e]\""
+   }
+   return [join $out ", "]
+}
+
+#----------------------------------------------------------------
+# Convert LVS list result into a JSON file
+#
+# vibeic fork (E1): the emitted JSON is now a top-level OBJECT that
+# carries an authoritative machine verdict (match / mismatch / unknown),
+# summary device/net counts for both circuits, unmatched-element counts,
+# and the property-error / failed-subcell cell lists, followed by the
+# per-cell detail under "cells".  The verdict is supplied by the caller
+# from netgen's own verify() numeric result -- it is NEVER re-derived by
+# parsing the text log -- so a downstream consumer can read one field and
+# can never mis-parse a mismatch as a PASS (the whole reason the text
+# "Final result:" line had to be regex-scraped before).
+#----------------------------------------------------------------
+
+proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""} {properr {}} {matcherr {}}} {
    set pidx [string last . $filename]
    set jsonname [string replace $filename $pidx end ".json"]
    if {![catch {open $jsonname w} fjson]} {
-      puts $fjson "\["
+      # vibeic fork (E1): first pass -- aggregate machine-readable summary
+      # counts across every compared cell so a consumer never has to scrape
+      # the human text to learn how many devices/nets/unmatched-elements there
+      # were on each side.
+      set sum_dev1 0; set sum_dev2 0; set sum_net1 0; set sum_net2 0
+      set sum_unet1 0; set sum_unet2 0; set sum_udev1 0; set sum_udev2 0
+      set nproperr 0
+      foreach circuit $lvs_final {
+         foreach {ckey cval} $circuit {
+            switch $ckey {
+               nets {
+                  if {[string is integer -strict [lindex $cval 0]]} {incr sum_net1 [lindex $cval 0]}
+                  if {[string is integer -strict [lindex $cval 1]]} {incr sum_net2 [lindex $cval 1]}
+               }
+               devices {
+                  foreach d [lindex $cval 0] {
+                     if {[string is integer -strict [lindex $d 1]]} {incr sum_dev1 [lindex $d 1]}
+                  }
+                  foreach d [lindex $cval 1] {
+                     if {[string is integer -strict [lindex $d 1]]} {incr sum_dev2 [lindex $d 1]}
+                  }
+               }
+               badnets {
+                  foreach group $cval {
+                     incr sum_unet1 [llength [lindex $group 0]]
+                     incr sum_unet2 [llength [lindex $group 1]]
+                  }
+               }
+               badelements {
+                  foreach group $cval {
+                     incr sum_udev1 [llength [lindex $group 0]]
+                     incr sum_udev2 [llength [lindex $group 1]]
+                  }
+               }
+               properties {
+                  incr nproperr [llength $cval]
+               }
+            }
+         }
+      }
+      # vibeic fork (E1): top-level object header -- verdict + summary first.
+      puts $fjson "\{"
+      puts $fjson "  \"verdict\": \"[netgen::json_escape $verdict]\","
+      puts $fjson "  \"verdict_reason\": \"[netgen::json_escape $reason]\","
+      puts $fjson "  \"summary\": \{"
+      puts $fjson "    \"devices\": \{\"ckt1\": $sum_dev1, \"ckt2\": $sum_dev2\},"
+      puts $fjson "    \"nets\": \{\"ckt1\": $sum_net1, \"ckt2\": $sum_net2\},"
+      puts $fjson "    \"unmatched_nets\": \{\"ckt1\": $sum_unet1, \"ckt2\": $sum_unet2\},"
+      puts $fjson "    \"unmatched_devices\": \{\"ckt1\": $sum_udev1, \"ckt2\": $sum_udev2\},"
+      puts $fjson "    \"property_error_count\": $nproperr,"
+      puts $fjson "    \"property_error_cells\": \[[netgen::json_strlist $properr]\],"
+      puts $fjson "    \"failed_subcells\": \[[netgen::json_strlist $matcherr]\]"
+      puts $fjson "  \},"
+      puts $fjson "  \"cells\": \["
       # Outer list is of each cell compared
       set clen [llength $lvs_final]
       set cidx 0
@@ -349,7 +432,9 @@ proc netgen::convert_to_json {filename lvs_final} {
             puts $fjson "  \},"
 	 }
       }
-      puts $fjson "\]"
+      # vibeic fork (E1): close the "cells" array and the top-level object.
+      puts $fjson "  \]"
+      puts $fjson "\}"
    }
    close $fjson
 }
@@ -775,6 +860,13 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
 
    netgen::log echo on
    netgen::log put "\nFinal result: "
+   # vibeic fork (E1): compute a single machine-readable verdict alongside the
+   # human text.  Both are driven from the SAME state -- the mismatch flags and
+   # netgen's own verify() numeric result -- so the JSON verdict can never
+   # disagree with the "Final result:" text.  This is what kills the
+   # regex-scrape misparse class at the source: the consumer reads one field.
+   set lvs_verdict "unknown"
+   set lvs_reason ""
    if {$pinMismatch || $childMismatch} {
       if {$childMismatch} {
 	 netgen::log put "Subcell(s) failed matching.\n"
@@ -782,18 +874,46 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       if {$pinMismatch} {
 	 netgen::log put "Top level cell failed pin matching.\n"
       }
+      set lvs_verdict "mismatch"
+      set rl {}
+      if {$childMismatch} {lappend rl "subcell(s) failed matching"}
+      if {$pinMismatch} {lappend rl "top-level cell failed pin matching"}
+      set lvs_reason [join $rl "; "]
    } elseif {$portless} {
       # vibeic fork: portless top cell -> cannot be trusted as a match.
       netgen::log put "Circuits do NOT match uniquely (top-level cell has no\
  ports; nothing to anchor the comparison -- result is not trustworthy).\n"
+      set lvs_verdict "mismatch"
+      set lvs_reason "top-level cell has no ports to anchor the comparison"
    } elseif {$properr != {}} {
       # vibeic fork: a transistor/device property error is an authoritative
       # mismatch.  The Final result line itself must read "do NOT match"
       # rather than a bare "match uniquely" that a naive parser scores as PASS.
       netgen::log put "Circuits do NOT match uniquely (property errors\
  present -- see below).\n"
+      set lvs_verdict "mismatch"
+      set lvs_reason "device property errors present"
    } else {
       verify only
+      # vibeic fork (E1): derive the verdict from netgen's own verify() numeric
+      # result rather than the text just printed.  Return codes (see
+      # _netcmp_verify): 1 = unique match; -3 = property error; -1 = nothing to
+      # compare; 0/-2/-4 = not a clean/unique match.  Anything other than 1 is
+      # NEVER reported as a match -- no false-match can leak here.
+      set unique_result [verify unique]
+      if {$unique_result == 1} {
+	 set lvs_verdict "match"
+	 set lvs_reason "circuits match uniquely"
+      } elseif {$unique_result == -3} {
+	 set lvs_verdict "mismatch"
+	 set lvs_reason "device property errors present"
+      } elseif {$unique_result == -1} {
+	 set lvs_verdict "unknown"
+	 set lvs_reason "no elements or nodes to compare"
+      } else {
+	 set lvs_verdict "mismatch"
+	 set lvs_reason "circuits are not a unique match (verify status $unique_result)"
+      }
    }
    if {$properr != {}} {
       netgen::log put "\nThe following cells had property errors:\n " [regsub -all { } $properr "\n "] "\n"
@@ -806,7 +926,8 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    }
    puts stdout "LVS Done."
    if {$dojson == 1} {
-      netgen::convert_to_json $logfile $lvs_final
+      netgen::convert_to_json $logfile $lvs_final $lvs_verdict $lvs_reason \
+		$properr $matcherr
    } elseif {$dolist == 1} {
       return $lvs_final
    }
