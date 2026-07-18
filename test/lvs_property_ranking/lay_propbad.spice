@@ -1,0 +1,14 @@
+* PROPERTY-ERROR case: identical topology + connectivity, but three of the
+* four transistor widths are out of spec by DELIBERATELY DIFFERENT amounts,
+* so the magnitude ranking has a single unambiguous order.
+*   Mp1  w=2u   -> matches           (   0% )   excluded from the ranking
+*   Mn1  w=1.1u -> |delta|=0.1u      ( +10% )   smallest
+*   Mp2  w=5u   -> |delta|=3.0u      ( +150% )  LARGEST  (worst offender)
+*   Mn2  w=1.5u -> |delta|=0.5u      ( +50% )   middle
+* Hand-sorted by |delta| descending, the ranked list MUST be  Mp2, Mn2, Mn1.
+.subckt chain a y VDD VSS
+Mp1 b a VDD VDD pmos w=2u   l=0.15u
+Mn1 b a VSS VSS nmos w=1.1u l=0.15u
+Mp2 y b VDD VDD pmos w=5u   l=0.15u
+Mn2 y b VSS VSS nmos w=1.5u l=0.15u
+.ends

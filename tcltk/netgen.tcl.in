@@ -128,6 +128,109 @@ proc netgen::json_netfaults {records} {
 }
 
 #----------------------------------------------------------------
+# vibeic fork (D5): mismatch-magnitude ranking.
+#
+# A bare property-error COUNT (E1 summary.property_error_count) tells a
+# consumer that something is off, but not WHICH device is furthest out of
+# spec -- the triage question a commercial LVS answers with a magnitude-
+# sorted mismatch list (ICV VUE / Calibre RVE).  rank_property_mismatches
+# reads ONLY the `properties` fragments already present in the per-cell
+# lvs_final structure (the same structure that drives E1's property block),
+# so it introduces NO new engine state and can never disagree with the
+# verdict: if there is no property error, there is nothing to rank.
+#
+# Each properties `instance` is  { {inst0 inst1} {prop} {prop} ... }  where
+# every {prop} is a mismatching pair  { {key val0} {key val1} }.  For each
+# pair whose two values are BOTH numeric we compute the signed delta
+# (val1-val0), its magnitude, and a percentage relative to the ckt1 value,
+# then sort every numeric mismatch by magnitude descending (ties broken by
+# property key, then instance, for a deterministic order).
+#
+# Returns a list of records, each
+#   {cell inst0 inst1 key val0 val1 delta absdelta pct}
+# with index 0 the worst (largest |delta|) offender.
+#----------------------------------------------------------------
+proc netgen::rank_property_mismatches {lvs_final} {
+   set recs {}
+   foreach circuit $lvs_final {
+      set cellname "?"
+      set props {}
+      foreach {key value} $circuit {
+         switch $key {
+            name       { set cellname [lindex $value 0] }
+            properties { set props $value }
+         }
+      }
+      foreach instance $props {
+         set instnames [lindex $instance 0]
+         set inst0 [lindex $instnames 0]
+         set inst1 [lindex $instnames 1]
+         foreach property [lrange $instance 1 end] {
+            set p0 [lindex $property 0]
+            set p1 [lindex $property 1]
+            set pkey [lindex $p0 0]
+            set v0 [lindex $p0 1]
+            set v1 [lindex $p1 1]
+            # Only numeric-vs-numeric property pairs have a magnitude.  A
+            # missing parameter or a string-valued property is left out of
+            # the ranking (it is still counted in property_error_count).
+            if {![string is double -strict $v0]} continue
+            if {![string is double -strict $v1]} continue
+            set delta [expr {$v1 - $v0}]
+            set absd  [expr {abs($delta)}]
+            if {$v0 != 0} {
+               set pct [expr {abs($delta / double($v0)) * 100.0}]
+            } elseif {$v1 != 0} {
+               set pct 100.0
+            } else {
+               set pct 0.0
+            }
+            lappend recs [list $cellname $inst0 $inst1 $pkey \
+                               $v0 $v1 $delta $absd $pct]
+         }
+      }
+   }
+   return [lsort -command netgen::_propmm_cmp $recs]
+}
+
+# Deterministic comparator: largest |delta| first; ties by key then instance.
+proc netgen::_propmm_cmp {a b} {
+   set aa [lindex $a 7]
+   set bb [lindex $b 7]
+   if {$aa > $bb} {return -1}
+   if {$aa < $bb} {return 1}
+   set ak [lindex $a 3]
+   set bk [lindex $b 3]
+   if {$ak ne $bk} {return [string compare $ak $bk]}
+   return [string compare [lindex $a 1] [lindex $b 1]]
+}
+
+# Format a Tcl numeric value as a clean JSON number (no 1000.0 / 1e+03 noise).
+# NOTE: netgen shadows the Tcl built-in `format` with its own netlist-format
+# command, so the fully-qualified `::format` is used to reach the Tcl core.
+proc netgen::json_num {x} {
+   if {[string is integer -strict $x]} {return $x}
+   return [::format %.10g $x]
+}
+
+# Emit the JSON array body for a ranked property-mismatch list.  Returns the
+# element lines (no enclosing brackets); empty string for no records.
+proc netgen::json_propmm {records} {
+   set out {}
+   foreach r $records {
+      lassign $r cell inst0 inst1 pkey v0 v1 delta absd pct
+      lappend out "    \{\"cell\": \"[netgen::json_escape $cell]\",\
+ \"instance_ckt1\": \"[netgen::json_escape $inst0]\",\
+ \"instance_ckt2\": \"[netgen::json_escape $inst1]\",\
+ \"property\": \"[netgen::json_escape $pkey]\",\
+ \"ckt1\": [netgen::json_num $v0], \"ckt2\": [netgen::json_num $v1],\
+ \"delta\": [netgen::json_num $delta], \"abs_delta\": [netgen::json_num $absd],\
+ \"pct\": [netgen::json_num $pct]\}"
+   }
+   return [join $out ",\n"]
+}
+
+#----------------------------------------------------------------
 # Convert LVS list result into a JSON file
 #
 # vibeic fork (E1): the emitted JSON is now a top-level OBJECT that
@@ -141,7 +244,7 @@ proc netgen::json_netfaults {records} {
 # "Final result:" line had to be regex-scraped before).
 #----------------------------------------------------------------
 
-proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""} {properr {}} {matcherr {}} {shorts {}} {opens {}}} {
+proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""} {properr {}} {matcherr {}} {shorts {}} {opens {}} {propmm {}}} {
    set pidx [string last . $filename]
    set jsonname [string replace $filename $pidx end ".json"]
    if {![catch {open $jsonname w} fjson]} {
@@ -206,6 +309,19 @@ proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""}
       set openbody  [netgen::json_netfaults $opens]
       puts $fjson "  \"shorts\": \[[expr {$shortbody eq {} ? {} : "\n$shortbody\n  "}]\],"
       puts $fjson "  \"opens\": \[[expr {$openbody eq {} ? {} : "\n$openbody\n  "}]\],"
+      # vibeic fork (D5): magnitude-ranked property-mismatch list -- the worst
+      # out-of-spec device first, so triage sees "M2.w is 4u off (400%)"
+      # instead of only a property_error_count.  The array is sorted by
+      # |delta| descending; worst_property_mismatch is a convenience pointer
+      # to element 0 (JSON null when there are no numeric mismatches).
+      set pmmbody [netgen::json_propmm $propmm]
+      puts $fjson "  \"property_mismatches\": \[[expr {$pmmbody eq {} ? {} : "\n$pmmbody\n  "}]\],"
+      if {[llength $propmm] > 0} {
+         set wbody [netgen::json_propmm [list [lindex $propmm 0]]]
+         puts $fjson "  \"worst_property_mismatch\":[string trimleft $wbody],"
+      } else {
+         puts $fjson "  \"worst_property_mismatch\": null,"
+      }
       puts $fjson "  \"cells\": \["
       # Outer list is of each cell compared
       set clen [llength $lvs_final]
@@ -1027,13 +1143,29 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       netgen::log put "\nNetlist open: in cell '$ocell' net \{$oc1\} appears\
  split (corresponds to \{$oc2\})."
    }
+   # vibeic fork (D5): rank the device property mismatches by magnitude and
+   # name the worst offender in the text log too, so the human "Final result:"
+   # area and the JSON agree on which device is furthest out of spec.
+   set propmm [netgen::rank_property_mismatches $lvs_final]
+   if {[llength $propmm] > 0} {
+      set worst [lindex $propmm 0]
+      set wcell [lindex $worst 0]
+      set wi0   [lindex $worst 1]
+      set wkey  [lindex $worst 3]
+      set wv0   [lindex $worst 4]
+      set wv1   [lindex $worst 5]
+      set wabsd [lindex $worst 7]
+      set wpct  [::format %.4g [lindex $worst 8]]
+      netgen::log put "\nWorst property mismatch: $wcell.$wi0 $wkey =\
+ $wv0 (ckt1) vs $wv1 (ckt2), |delta|=$wabsd (${wpct}%)."
+   }
    if {$dolog} {
       netgen::log end
    }
    puts stdout "LVS Done."
    if {$dojson == 1} {
       netgen::convert_to_json $logfile $lvs_final $lvs_verdict $lvs_reason \
-		$properr $matcherr $shorts $opens
+		$properr $matcherr $shorts $opens $propmm
    } elseif {$dolist == 1} {
       return $lvs_final
    }

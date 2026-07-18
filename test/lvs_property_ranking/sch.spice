@@ -1,0 +1,13 @@
+* Reference schematic: two CMOS inverters in series (a -> b -> y).  Every one
+* of the four transistors sits in a STRUCTURALLY UNIQUE spot -- Mp1/Mn1 are
+* gated by the input port a, Mp2/Mn2 by the internal net b; the pmos devices
+* source from VDD, the nmos from VSS -- so netgen pairs each device one-to-one
+* with NO automorphism (unlike a bank of interchangeable devices).  That lets
+* a per-device width error be attributed to a specific transistor.
+* chip/PDK-AGNOSTIC -- generic device model names, no foundry tokens.
+.subckt chain a y VDD VSS
+Mp1 b a VDD VDD pmos w=2u l=0.15u
+Mn1 b a VSS VSS nmos w=1u l=0.15u
+Mp2 y b VDD VDD pmos w=2u l=0.15u
+Mn2 y b VSS VSS nmos w=1u l=0.15u
+.ends

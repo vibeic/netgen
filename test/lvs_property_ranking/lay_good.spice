@@ -1,0 +1,9 @@
+* MATCHING layout netlist: identical topology AND identical device widths.
+* No property is out of spec, so the ranked property_mismatches array MUST be
+* empty and worst_property_mismatch MUST be null (proven-negative baseline).
+.subckt chain a y VDD VSS
+Mp1 b a VDD VDD pmos w=2u l=0.15u
+Mn1 b a VSS VSS nmos w=1u l=0.15u
+Mp2 y b VDD VDD pmos w=2u l=0.15u
+Mn2 y b VSS VSS nmos w=1u l=0.15u
+.ends
