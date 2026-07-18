@@ -1,0 +1,16 @@
+* vibeic fork LVS short/open localization (G1) -- SCHEMATIC reference.
+*
+* Two independent series-MOSFET chains.  Each chain has one internal net:
+*   chain 1: P1 -(M1)- na -(M2)- P2
+*   chain 2: P3 -(M3)- nb -(M4)- P4
+* na and nb are DISTINCT nets.  Layout that merges them (lay_short.spice)
+* is a short; layout that keeps them (lay_good.spice) matches.
+*
+* chip/PDK-agnostic: generic SPICE MOSFET model name (nmos), no foundry data.
+
+.subckt dut P1 P2 P3 P4
+M1 P1 na P1 P1 nmos
+M2 na P2 P2 P2 nmos
+M3 P3 nb P3 P3 nmos
+M4 nb P4 P4 P4 nmos
+.ends

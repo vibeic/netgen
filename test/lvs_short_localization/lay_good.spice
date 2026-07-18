@@ -1,0 +1,12 @@
+* vibeic fork LVS short/open localization (G1) -- CLEAN layout.
+*
+* Identical to sch.spice: na and nb stay distinct.  LVS matches, and G1
+* reports zero shorts and zero opens (the repaired version of the short --
+* proven-negative in both directions).
+
+.subckt dut P1 P2 P3 P4
+M1 P1 na P1 P1 nmos
+M2 na P2 P2 P2 nmos
+M3 P3 nb P3 P3 nmos
+M4 nb P4 P4 P4 nmos
+.ends

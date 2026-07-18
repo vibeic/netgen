@@ -1,0 +1,13 @@
+* vibeic fork LVS short/open localization (G1) -- SHORTED layout.
+*
+* Same devices as sch.spice, except the two internal nets na and nb are
+* physically MERGED into a single net "nab" (a layout short).  LVS must
+* mismatch, and G1 must localize it: the two schematic nets na, nb both
+* correspond to the single layout net nab.
+
+.subckt dut P1 P2 P3 P4
+M1 P1 nab P1 P1 nmos
+M2 nab P2 P2 P2 nmos
+M3 P3 nab P3 P3 nmos
+M4 nab P4 P4 P4 nmos
+.ends
