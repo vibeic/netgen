@@ -8266,8 +8266,38 @@ int MatchPins(struct nlist *tc1, struct nlist *tc2, int dolist)
 	 for (ob2 = tc2->cell; (ob2 != NULL) && IsPort(ob2); ob2 = ob2->next, i++) {
 	    if ((i < numorig) && (*(cover + i) == (char)0) &&
 			(ob2->model.port == -1)) {
-	       ob2->model.port = i;		/* pair tc2 pin i with tc1 pin i */
-	       *(cover + i) = (char)1;
+	       /* vibeic fork (J1: no vacuous black-box match).  Position is
+		* trusted as a correspondence ONLY when it is the sole signal
+		* available -- i.e. at least one side's pin i carries a SYNTHETIC
+		* placeholder name (an instanced-but-undefined stub names its
+		* ports "1".."N" by ordinal; see spice.c).  When BOTH sides carry
+		* REAL declared port names that already FAILED name correspondence
+		* in the loops above, pairing them by position is not positive
+		* evidence -- it silently masks a genuine pin-name mismatch and
+		* yields a vacuous clean MATCH with ZERO pins actually
+		* corresponded.  Refuse the cover and flag a pin mismatch (-1) so
+		* that a black box matches only on POSITIVE evidence, never on the
+		* mere absence of a detected mismatch. */
+	       struct objlist *ob1i = tc1->cell;
+	       int kk;
+	       char synname[24];
+	       char *nm1, *nm2;
+	       for (kk = i; kk > 0 && ob1i != NULL; kk--) ob1i = ob1i->next;
+	       nm1 = (ob1i && (ob1i->type == PORT)) ? ob1i->name : NULL;
+	       nm2 = ob2->name;
+	       snprintf(synname, sizeof(synname), "%d", i + 1);
+	       if ((nm1 == NULL) || (nm2 == NULL)
+			|| !strcmp(nm1, synname) || !strcmp(nm2, synname)
+			|| (*matchfunc)(nm1, nm2)) {
+		  ob2->model.port = i;		/* pair tc2 pin i with tc1 pin i */
+		  *(cover + i) = (char)1;
+	       }
+	       else {
+		  /* Two real, non-synthetic names that do not correspond:	*/
+		  /* a genuine black-box pin-name mismatch, not a positional	*/
+		  /* stub.  Leave uncovered and signal non-correspondence.	*/
+		  result = -1;
+	       }
 	    }
 	 }
       }

@@ -1,0 +1,8 @@
+* J1 gate -- black box declared with REAL port names A B C.
+* chip/PDK-agnostic: generic SPICE MOSFET model name (nmos), no foundry data.
+.subckt bb A B C
+.ends
+.subckt dut P1 P2 P3
+X1 P1 P2 P3 bb
+M9 P1 P2 P3 P3 nmos
+.ends

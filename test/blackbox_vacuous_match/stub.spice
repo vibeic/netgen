@@ -1,0 +1,5 @@
+* POS side 2: bb is only INSTANCED (never defined) -> synthetic ordinal pins.
+.subckt dut P1 P2 P3
+X1 P1 P2 P3 bb
+M9 P1 P2 P3 P3 nmos
+.ends

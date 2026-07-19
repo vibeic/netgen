@@ -1,0 +1,9 @@
+* POS side 1: bb fully DEFINED with real named ports and a body.
+.subckt bb A B C
+R1 A B 1k
+R2 B C 1k
+.ends
+.subckt dut P1 P2 P3
+X1 P1 P2 P3 bb
+M9 P1 P2 P3 P3 nmos
+.ends

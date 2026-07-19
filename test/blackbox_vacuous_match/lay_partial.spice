@@ -1,0 +1,7 @@
+* NEG-b: A,B match by name; C vs Z is a real conflicting name at position 3.
+.subckt bb A B Z
+.ends
+.subckt dut P1 P2 P3
+X1 P1 P2 P3 bb
+M9 P1 P2 P3 P3 nmos
+.ends
