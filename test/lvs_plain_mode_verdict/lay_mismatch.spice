@@ -1,0 +1,12 @@
+* vibeic fork -- plain-mode LVS verdict fixture: MISMATCHING layout.
+* The two internal nets na and nb are merged into one net "nab" (a layout
+* short), so the compare must reach an explicit non-match verdict AND run the
+* fork's short/open localization tail -- the code path that used to be
+* unreachable in plain mode because the proc aborted before it.
+
+.subckt dut P1 P2 P3 P4
+M1 P1 nab P1 P1 nmos
+M2 nab P2 P2 P2 nmos
+M3 P3 nab P3 P3 nmos
+M4 nab P4 P4 P4 nmos
+.ends
