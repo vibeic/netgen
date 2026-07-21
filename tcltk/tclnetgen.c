@@ -2256,10 +2256,26 @@ _netgen_log(ClientData clientData,
       case PUT_IDX:
 	 // All arguments after "log put" get sent to stdout through Tcl,
 	 // and also to the logfile, if the logfile is enabled.
+	 //
+	 // vibeic fork: "log put" must write the SAME BYTES to the console and
+	 // to the logfile.  It used to append a trailing Printf("\n") here, and
+	 // in the TCL_NETGEN build Printf() goes to the console ONLY -- it never
+	 // touches LoggingFile (see base/print.c).  Every "log put" whose text
+	 // did not already end in a newline therefore rendered DIFFERENTLY in
+	 // the two places.  The visible casualty was the LVS verdict: `lvs`
+	 // deliberately emits the label with no newline (`log put "\nFinal
+	 // result: "`) so the verdict text lands on the same line, which held in
+	 // the report but NOT on stdout, where the injected newline split
+	 // "Final result:" from "Circuits match uniquely." -- an unparseable
+	 // bare label for any consumer reading the transcript.  Dropping the
+	 // injected newline makes the console a faithful copy of the report.
+	 // The report is untouched by construction: the removed call could not
+	 // write to LoggingFile in the first place.  Callers that want a newline
+	 // put one in their own string, as netgen.tcl already does everywhere it
+	 // means to end a line.
 	 for (i = 2; i < objc; i++) {
 	    Fprintf(stdout, Tcl_GetString(objv[i]));
 	 }
-	 if (!NoOutput) Printf("\n");
 	 return TCL_OK;
       case ECHO_IDX:
 	 if (objc == 2) {

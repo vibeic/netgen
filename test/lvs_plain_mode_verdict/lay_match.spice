@@ -1,0 +1,10 @@
+* vibeic fork -- plain-mode LVS verdict fixture: MATCHING layout.
+* Identical connectivity to sch.spice; the compare must reach a clean
+* "Circuits match uniquely." verdict.
+
+.subckt dut P1 P2 P3 P4
+M1 P1 na P1 P1 nmos
+M2 na P2 P2 P2 nmos
+M3 P3 nb P3 P3 nmos
+M4 nb P4 P4 P4 nmos
+.ends

@@ -1047,6 +1047,20 @@ proc netgen::convert_to_json {filename lvs_final {verdict "unknown"} {reason ""}
 proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    set dolist 0
    set dojson 0
+   # vibeic fork: `lvs_final` is the per-cell compare record that the fork's
+   # G1/G2 (short/open localization), A10 (pin-mismatch localization) and D5
+   # (property-mismatch ranking) post-processing consume near the end of this
+   # proc.  It is only ever POPULATED under -list/-json, but it must always
+   # EXIST: those three calls are unconditional, so leaving it unset made a
+   # plain `netgen -batch lvs a b setup.tcl out.rpt` (no -list, no -json) die
+   # with `can't read "lvs_final": no such variable` immediately after the
+   # verdict was printed -- aborting the proc before `netgen::log end` could
+   # fclose() the report and before "LVS Done." was printed.  Initialising it
+   # here is the whole fix; the -list/-json branches below are unchanged, so
+   # nothing that already worked changes shape.  An empty list simply yields
+   # no localization records, which is the honest answer when the data was
+   # never collected.
+   set lvs_final {}
    set noflat {}
    set autoglobal 0	;# vibeic fork: -auto-global
    set pgnets {}	;# vibeic fork: -nopower explicit PG-net list
@@ -1587,6 +1601,20 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       set wpct  [::format %.4g [lindex $worst 8]]
       netgen::log put "\nWorst property mismatch: $wcell.$wi0 $wkey =\
  $wv0 (ckt1) vs $wv1 (ckt2), |delta|=$wabsd (${wpct}%)."
+   }
+   # vibeic fork: the trailing localization blocks above (G1/G2 shorts+opens,
+   # B4 filters, A10 pin faults, D5 property ranking) are written LEADING-
+   # newline / no-trailing-newline, so the report legitimately ends mid-line
+   # after them.  Close the CONSOLE line here with a plain `puts` -- that
+   # channel is console-only and never reaches the report, so the report file
+   # is left byte-for-byte as it was.  This has to run BEFORE `log end`, whose
+   # own "Logging to file ... disabled" notice would otherwise land on the tail
+   # of the last localization line.  Nothing is emitted when no localization
+   # block ran, which keeps the clean-match console exactly
+   # "...Circuits match uniquely.\n.\n...\nLVS Done.\n".
+   if {[llength $shorts] || [llength $opens] || [llength $filters] ||
+       [llength $pinfaults] || [llength $propmm]} {
+      puts stdout ""
    }
    if {$dolog} {
       netgen::log end

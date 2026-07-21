@@ -1,0 +1,16 @@
+* vibeic fork -- plain-mode (no -list/-json) LVS verdict fixture: SCHEMATIC.
+*
+* Two independent series-MOSFET chains with one internal net each:
+*   chain 1: P1 -(M1)- na -(M2)- P2
+*   chain 2: P3 -(M3)- nb -(M4)- P4
+* Compared against lay_match.spice this is a clean unique match; against
+* lay_mismatch.spice (na and nb merged) it is a short, i.e. a mismatch.
+*
+* chip/PDK-agnostic: generic SPICE MOSFET model name (nmos), no foundry data.
+
+.subckt dut P1 P2 P3 P4
+M1 P1 na P1 P1 nmos
+M2 na P2 P2 P2 nmos
+M3 P3 nb P3 P3 nmos
+M4 nb P4 P4 P4 nmos
+.ends
