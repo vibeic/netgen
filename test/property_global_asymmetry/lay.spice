@@ -1,0 +1,8 @@
+* Layout-side convention: the same cell, rails as explicit ports, as magic
+* `ext2spice` emits them.  Device-for-device identical to sch.spice.
+.subckt inv A Y VDD VSS
+M1 Y A VDD VDD pfet w=1u l=0.15u
+M2 Y A VDD VDD pfet w=1u l=0.15u
+M3 Y A VSS VSS nfet w=1u l=0.15u
+M4 Y A VSS VSS nfet w=1u l=0.15u
+.ends

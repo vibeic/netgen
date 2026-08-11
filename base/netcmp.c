@@ -6230,6 +6230,37 @@ PropertyMatch(struct Element *E1, struct Element *E2,
    /* Both sides should either have no-connects marked, or neither.	*/
    /* Permutable pins need to be handled correctly.			*/
 
+   /* vibeic (LVS fidelity): this loop asks ONE question -- is this pin a	*/
+   /* no-connect? -- and upstream answers it by comparing the WHOLE `flags`	*/
+   /* word, because upstream's `flags` holds exactly one bit.  Its own		*/
+   /* comment below says so ("a no-connect node ... has non-zero flags") and	*/
+   /* its diagnostic prints any non-zero value as "no connects".			*/
+   /*										*/
+   /* Our fork added a second bit to that word: PORT_GLOBAL (objlist.h:32),	*/
+   /* set in ConvertGlobals (flatten.c:1006) on every port promoted from a	*/
+   /* global net.  Whole-value comparison then reads "promoted global" as	*/
+   /* "no-connect", and the two differ whenever only ONE side declared the	*/
+   /* rails global -- which is the ordinary SPICE-vs-layout pairing, a		*/
+   /* schematic netlist with `.global VDD VSS` against an extracted netlist	*/
+   /* carrying the rails as explicit ports.  MEASURED on the shipped 0.2.86	*/
+   /* image, on a 4-transistor inverter identical on both sides:			*/
+   /*										*/
+   /*   Netlists match uniquely with property errors.				*/
+   /*     Parallelized instances disagree on pin connections.			*/
+   /*       Circuit1 instance pfet:1 pin VDD connections are no connects (2)	*/
+   /*       Circuit2 instance pfet:1 pin VDD connections are tied together (0)	*/
+   /*   Final result: Circuits do NOT match uniquely (property errors present)	*/
+   /*										*/
+   /* The "(2)" is PORT_GLOBAL being printed as a no-connect count.  The	*/
+   /* topology matched perfectly; only the bogus property errors demoted the	*/
+   /* verdict.  Every downstream consumer follows that verdict, so this turns	*/
+   /* a clean LVS into a failure on the most common real-world input.		*/
+   /*										*/
+   /* So each read below asks for the bit it MEANS instead of the word it	*/
+   /* happens to share.  Named once rather than masked at five call sites, so	*/
+   /* a sixth reader cannot reintroduce the collision by copying a neighbour.	*/
+#define NODE_NOCONNECT(n) ((n)->flags & NO_CONNECT)
+
    for (tp1 = ob1, tp2 = ob2, nl1 = E1->nodelist; tp1 && tp2; tp1 = tp1->next, tp2 = tp2->next) {
       struct objlist *node1, *node2;
 
@@ -6246,8 +6277,8 @@ PropertyMatch(struct Element *E1, struct Element *E2,
       else
          node2 = Circuit2->nodename_cache[tp2->node];
 
-      if (node1->flags != node2->flags) {
-	 struct objlist *tp2b; 
+      if (NODE_NOCONNECT(node1) != NODE_NOCONNECT(node2)) {
+	 struct objlist *tp2b;
 
 	 /* Find if there is permutable pin node with matching flags */
 	 /* Note that this is not rigorous, and should be better handled. */
@@ -6261,7 +6292,7 @@ PropertyMatch(struct Element *E1, struct Element *E2,
 		 else
 		    node2 = Circuit2->nodename_cache[tp2b->node];
 	     }
-	     if (node1->flags == node2->flags) break;
+	     if (NODE_NOCONNECT(node1) == NODE_NOCONNECT(node2)) break;
 	 }
       }
 
@@ -6269,23 +6300,28 @@ PropertyMatch(struct Element *E1, struct Element *E2,
        * single node) has non-zero flags.  A non-node entry in the cache
        * implies a node with zero flags.
        */
-      if (node1->flags != node2->flags) {
+      if (NODE_NOCONNECT(node1) != NODE_NOCONNECT(node2)) {
 	 if (do_print) {
 	    Fprintf(stdout, "  Parallelized instances disagree on pin connections.\n");
 	    Fprintf(stdout, "    Circuit1 instance %s pin %s connections are %s (%d)\n",
 		    tp1->instance.name, node1->name,
-		    (node1->flags == 0) ? "tied together" : "no connects",
-		    node1->flags);
+		    (NODE_NOCONNECT(node1) == 0) ? "tied together" : "no connects",
+		    NODE_NOCONNECT(node1));
 	    Fprintf(stdout, "    Circuit2 instance %s pin %s connections are %s (%d)\n",
 		    tp2->instance.name, node2->name,
-		    (node2->flags == 0) ? "tied together" : "no connects",
-		    node2->flags);
+		    (NODE_NOCONNECT(node2) == 0) ? "tied together" : "no connects",
+		    NODE_NOCONNECT(node2));
 	 }
 	 mismatches++;
       }
 
       nl1 = nl1->next;
    }
+/* vibeic: scoped to the loop above.  Elsewhere in this file `flags` carries	*/
+/* other bits (CELL_MATCHED, CELL_DUPLICATE, PORT_GLOBAL at netcmp.c:7848,	*/
+/* which reads it correctly with `&`), so a no-connect accessor must not be	*/
+/* reachable where the question is a different one.				*/
+#undef NODE_NOCONNECT
 
    // Attempt to organize devices by series and parallel combination
    if (t1type == PROPERTY && t2type == PROPERTY)

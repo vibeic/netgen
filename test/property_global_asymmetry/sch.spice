@@ -1,0 +1,11 @@
+* Schematic-side convention: rails arrive through .global, as xschem, Xyce and
+* hand-written SPICE all emit them.  Two identical devices per polarity so the
+* pair reaches netgen's parallel-merge (PROPERTY) path, which is where the
+* defect lives.
+.global VDD VSS
+.subckt inv A Y
+M1 Y A VDD VDD pfet w=1u l=0.15u
+M2 Y A VDD VDD pfet w=1u l=0.15u
+M3 Y A VSS VSS nfet w=1u l=0.15u
+M4 Y A VSS VSS nfet w=1u l=0.15u
+.ends
