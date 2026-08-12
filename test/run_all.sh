@@ -30,7 +30,9 @@
 #     was short-circuited (a `set -e` abort in a subshell, a fixture that never
 #     arrived), which is precisely the shape this runner exists to catch.
 #   * A skip is NAMED and printed.  A silent skip is indistinguishable from a
-#     pass, so there are none.
+#     pass, so there are none.  A suite can skip ITSELF for a dependency only
+#     it knows about by exiting 77 after printing a "SKIP:" reason -- exit 77
+#     with no reason given is a FAILURE, not a skip.
 #   * Every test/*/validate.py -- the python validators the suites drive for
 #     their JSON assertions -- is parsed up front, so a broken validator is one
 #     clear message rather than several suites failing as if netgen were at
@@ -198,6 +200,20 @@ for run in $suites; do
 
    out="$($timeout_prefix "$TEST_SHELL" "$run" "$NETGEN_BIN" 2>&1)"
    rc=$?                      # captured BEFORE anything else touches $?
+
+   # A suite may skip ITSELF for a dependency only it knows about (a display
+   # for the Tk viewer, for instance) by exiting 77 -- the autotools skip
+   # code -- AFTER printing a "SKIP:" line saying why.  The reason is
+   # mandatory: an exit 77 with nothing said is an unexplained non-run, and is
+   # reported as a failure.  A skip still never counts as a pass; the
+   # everything-was-skipped check below stands.
+   if [ "$rc" -eq 77 ] && printf '%s\n' "$out" | grep -q '^SKIP:'; then
+      echo "SKIP $name -- $(printf '%s\n' "$out" | sed -n 's/^SKIP: *//p' | head -1)"
+      printf '%s\n' "$out" | sed 's/^/     | /'
+      n_skip=$((n_skip + 1))
+      skipped="$skipped $name(self)"
+      continue
+   fi
 
    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^PASS:'; then
       echo "PASS $name"

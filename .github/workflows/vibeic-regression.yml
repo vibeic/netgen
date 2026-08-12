@@ -15,6 +15,14 @@
 # tcltk/netgenexec, while bin/netgen is a wrapper configure generates with the
 # install prefix baked in.  Hence the explicit --prefix and `make install`
 # before `make test`.
+#
+# python3-tk and xvfb are on the apt list for test/lvs_json_gui_consumer, which
+# drives the LVS report viewer netgen installs (python/treeviewsplit.py) over a
+# real `-json` report.  Without them that suite reports a NAMED skip and the
+# consumer side of the JSON contract would go unmeasured — a skip is honest,
+# but a regression it would have caught still ships.  They are test-only
+# dependencies: neither is needed to build or install netgen, so this list is
+# still the shipped image's list plus exactly what the tests require.
 name: vibeic regression
 
 on:
@@ -35,7 +43,7 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential git m4 tcl-dev tk-dev libx11-dev libcairo2-dev \
-            libncurses-dev ca-certificates python3
+            libncurses-dev ca-certificates python3 python3-tk xvfb
 
       - name: Configure, build, install
         run: |

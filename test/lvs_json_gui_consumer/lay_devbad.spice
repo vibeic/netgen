@@ -1,0 +1,7 @@
+* PROVEN-NEGATIVE (device/connectivity corruption): the pull-down NMOS has
+* been replaced by a second PMOS.  Device classes and connectivity no longer
+* correspond, so LVS MUST report a mismatch (never a false match).
+.subckt inv in out VDD VSS
+Mp0 out in VDD VDD pmos w=2u l=0.15u
+Mp1 out in VSS VSS pmos w=1u l=0.15u
+.ends

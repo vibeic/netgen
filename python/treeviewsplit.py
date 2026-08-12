@@ -244,8 +244,44 @@ class TreeViewSplit(ttk.Frame):
             for button in self.func_buttons:
                 button[0].pack(side='left', padx = 5)
 
+    # The per-cell records of an LVS report, whatever container it arrived in.
+    #
+    # netgen's `-json` output has shipped in two top-level shapes:
+    #
+    #   * a LIST of per-cell records (netgen-1.5.72 and upstream since), and
+    #   * an OBJECT that carries a machine verdict, summary counts and the
+    #     fault localization alongside that same list, under "cells"
+    #     (vibeic fork enhancement E1).
+    #
+    # This viewer is installed beside netgen and is launched by it, so it must
+    # read whatever the netgen next to it writes -- and it must keep reading
+    # reports written by any other netgen, because a comp.json outlives the
+    # binary that produced it.  Indexing the object form with 0 raised
+    # KeyError before a single row was drawn.
+    #
+    # Anything else is reported and rendered as an empty report rather than
+    # taking the GUI down: this routine's contract is to display a report, not
+    # to validate one.
+    @staticmethod
+    def json_report_cells(lvsdata):
+        if isinstance(lvsdata, list):
+            return lvsdata
+        if isinstance(lvsdata, dict):
+            cells = lvsdata.get('cells')
+            if isinstance(cells, list):
+                return cells
+            print('Error:  LVS report object has no "cells" list; nothing to display.')
+            return []
+        print('Error:  LVS report is a ' + type(lvsdata).__name__
+              + ', expected a list of cell records or an object containing one.')
+        return []
+
     # Special routine to pull in the JSON file data produced by netgen-1.5.72
     def json_repopulate(self, lvsdata):
+
+        # Accept either report container (see json_report_cells above);  from
+        # here on lvsdata is the per-cell list this routine walks.
+        lvsdata = self.json_report_cells(lvsdata)
 
         # Remove all children of treeview
         self.treeView.delete(*self.treeView.get_children())
