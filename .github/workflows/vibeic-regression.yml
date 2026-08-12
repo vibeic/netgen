@@ -1,0 +1,50 @@
+# vibeic fork regression — build netgen, install it, run `make test`.
+#
+# WHY THIS IS SEPARATE FROM main.yml
+# ----------------------------------
+# The workflow this fork inherited (main.yml) pulls a third-party image
+# (vezzal/vezzal:v1) and mails the result to upstream's maintainers.  It cannot
+# tell us whether OUR patches still hold, and we must not mail upstream about
+# our fork's state.  This job answers our question and nothing else.
+#
+# It mirrors, step for step, how the shipped artefact is built —
+# vibeic-eda/tools/lvs/Dockerfile: ubuntu, the same apt list, ./configure &&
+# make && make install — so a green here means the netgen we ship passes.
+#
+# The suites need an INSTALLED netgen: `make` produces tclnetgen.so and
+# tcltk/netgenexec, while bin/netgen is a wrapper configure generates with the
+# install prefix baked in.  Hence the explicit --prefix and `make install`
+# before `make test`.
+name: vibeic regression
+
+on:
+  push:
+    branches: [ master, 'vibeic/**' ]
+  pull_request:
+    branches: [ master, 'vibeic/**' ]
+  workflow_dispatch:
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential git m4 tcl-dev tk-dev libx11-dev libcairo2-dev \
+            libncurses-dev ca-certificates python3
+
+      - name: Configure, build, install
+        run: |
+          ./configure --prefix="${GITHUB_WORKSPACE}/_install"
+          make -j"$(nproc)"
+          make install
+          # `make install` can report rc 0 and install nothing; assert the
+          # artefact exists rather than trusting the exit status.
+          test -x "${GITHUB_WORKSPACE}/_install/bin/netgen"
+
+      - name: Run the regression suites
+        run: make test NETGEN="${GITHUB_WORKSPACE}/_install/bin/netgen"
