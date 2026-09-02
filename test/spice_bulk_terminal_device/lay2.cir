@@ -1,0 +1,5 @@
+* The ordinary TWO-terminal modeled device, unchanged by this fix.  Present so
+* that a regression in the common shape is caught here and not in the field.
+.subckt dut a b
+R$1 a b resmod w=0.5u l=76.8u m=1
+.ends dut

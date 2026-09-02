@@ -1,0 +1,10 @@
+* Layout-side netlist, as an extractor writes it.  The modeled resistor and
+* the modeled capacitor each name a body/bulk terminal between their two ends
+* and their model name -- the ordinary SPICE spelling for a semiconductor
+* two-port that also ties to a well or substrate.
+*
+* Generic model names only:  this suite is chip- and PDK-agnostic.
+.subckt dut a b sub
+R$1 a b sub resmod w=0.5u l=76.8u m=1
+C$2 a b sub capmod w=10u l=10u m=1
+.ends dut

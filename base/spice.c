@@ -55,6 +55,33 @@ struct hashdict spiceparams;
 // black-box subcells.
 int auto_blackbox = FALSE;
 
+/*----------------------------------------------------------------------*/
+/* Body/bulk terminals on modeled two-port devices.			*/
+/*									*/
+/* A SPICE semiconductor resistor or capacitor may name a body terminal	*/
+/* between its two ports and its model:					*/
+/*									*/
+/*     R1 plus minus sub rppd w=0.5u l=76.8u				*/
+/*     C1 top bottom sub cap_rf w=10u l=10u				*/
+/*									*/
+/* The card is otherwise identical to the two-port form, so the reader	*/
+/* cannot know the third token is a node until a SECOND bare token	*/
+/* appears where the model belongs.  These names are given to the extra	*/
+/* ports of the device cell the reader synthesizes for such a model.	*/
+/* Two are enough for every device shape SPICE spells this way; a card	*/
+/* carrying more bare leading tokens than that is DIAGNOSED rather than	*/
+/* quietly mis-read -- a silently wrong model name is the whole defect	*/
+/* this exists to end.							*/
+/*----------------------------------------------------------------------*/
+
+#define MAX_DEV_BODY_NODES 2
+
+static char *body_port_name(int idx)
+{
+    static char *names[MAX_DEV_BODY_NODES] = {"body", "body2"};
+    return names[idx];
+}
+
 // Check if a token represents a numerical value (with
 // units) or an expression.  This is basically a hack
 // to see if it either passes StringIsValue() or is
@@ -1110,6 +1137,8 @@ skip_ends:
       }
       else {
         char ctop[MAX_STR_LEN], cbot[MAX_STR_LEN];
+	char cbody[MAX_DEV_BODY_NODES][MAX_STR_LEN];
+	int nbody = 0, hasparams = 0, bi;
         ctop[MAX_STR_LEN-1] = '\0';
         cbot[MAX_STR_LEN-1] = '\0';
 
@@ -1150,6 +1179,7 @@ skip_ends:
 	   if ((eqptr = strchr(nexttok, '=')) != NULL) {
 	      *eqptr = '\0';
 	      AddProperty(&kvlist, nexttok, eqptr + 1);
+	      hasparams = 1;
 	   }
 	   else if (!strncmp(nexttok, "$[", 2)) {
 	      // Support for CDL modeled capacitor format
@@ -1161,6 +1191,28 @@ skip_ends:
 		// Suport for value passed to modeled capacitor
 	        AddProperty(&kvlist, "value", nexttok);
 	   }
+	   else if ((hasparams == 0) && (model[0] != '\0')
+			&& (nbody >= MAX_DEV_BODY_NODES)) {
+	      Fprintf(stderr, "Capacitor \"%s\" names more than %d node(s) between its "
+			"terminals and its model;  \"%s\" is read as the model "
+			"name and \"%s\" is dropped.\n",
+			inst, MAX_DEV_BODY_NODES, model, nexttok);
+	   }
+	   else if ((hasparams == 0) && (model[0] != '\0')
+			&& (nbody < MAX_DEV_BODY_NODES)) {
+	      /* Same rule as the resistor above:  a second bare token ahead	*/
+	      /* of any key=value parameter means the token already taken as	*/
+	      /* the model name was another device node -- a modeled capacitor	*/
+	      /* may carry a body/bulk terminal, as in			*/
+	      /*								*/
+	      /*    C1 top bottom sub cap_rf w=10u l=10u			*/
+	      strncpy(cbody[nbody], model, MAX_STR_LEN-1);
+	      cbody[nbody][MAX_STR_LEN-1] = '\0';
+	      if (LookupObject(cbody[nbody], CurrentCell) == NULL)
+		 Node(cbody[nbody]);
+	      nbody++;
+	      snprintf(model, MAX_STR_LEN-1, "%s", nexttok);
+	   }
 	}
 
 	if (model[0] == '\0')
@@ -1171,16 +1223,18 @@ skip_ends:
 	      CellDef(model, filenum);
 	      Port("top");
 	      Port("bottom");
+	      for (bi = 0; bi < nbody; bi++)
+		 Port(body_port_name(bi));
 	      PropertyValue(model, filenum, "value", 0.01, 0.0);
 	      PropertyInteger(model, filenum, "M", 0, 1);
-	      SetClass(CLASS_CAP);
+	      SetClass((nbody == 0) ? CLASS_CAP : CLASS_CAP3);
               EndCell();
 	      ReopenCellDef((*CellStackPtr)->cellname, filenum);	/* Reopen */
 	   }
-           else if (CountPorts(model, filenum) != 2) {
+           else if (CountPorts(model, filenum) != 2 + nbody) {
 	      /* Modeled device:  Make sure it has the right number of ports */
 	      Fprintf(stderr, "Device \"%s\" has wrong number of ports for a "
-			"capacitor.\n");
+			"capacitor.\n", model);
 	      goto baddevice;
            }
 	   usemodel = 1;
@@ -1188,7 +1242,9 @@ skip_ends:
 
 	snprintf(instname, MAX_STR_LEN-1, "%s:%s", model, inst);
 	if (usemodel)
-           Cell(instname, model, ctop, cbot);
+           Cell(instname, model, ctop, cbot,
+			(nbody > 0) ? cbody[0] : (char *)NULL,
+			(nbody > 1) ? cbody[1] : (char *)NULL, (char *)NULL);
 	else
            Cap((*CellStackPtr)->cellname, instname, ctop, cbot);
 	pobj = LinkProperties(model, kvlist);
@@ -1204,6 +1260,8 @@ skip_ends:
       }
       else {
         char rtop[MAX_STR_LEN], rbot[MAX_STR_LEN];
+	char rbody[MAX_DEV_BODY_NODES][MAX_STR_LEN];
+	int nbody = 0, hasparams = 0, bi;
 	rtop[MAX_STR_LEN-1] = '\0';
 	rbot[MAX_STR_LEN-1] = '\0';
 
@@ -1243,6 +1301,7 @@ skip_ends:
 	   if ((eqptr = strchr(nexttok, '=')) != NULL) {
 	      *eqptr = '\0';
 	       AddProperty(&kvlist, nexttok, eqptr + 1);
+	       hasparams = 1;
 	   }
 	   else if (!strncmp(nexttok, "$[", 2)) {
 	      // Support for CDL modeled resistor format
@@ -1254,6 +1313,35 @@ skip_ends:
 		// Suport for value passed to modeled resistor
 	        AddProperty(&kvlist, "value", nexttok);
 	   }
+	   else if ((hasparams == 0) && (model[0] != '\0')
+			&& (nbody >= MAX_DEV_BODY_NODES)) {
+	      Fprintf(stderr, "Resistor \"%s\" names more than %d node(s) between its "
+			"terminals and its model;  \"%s\" is read as the model "
+			"name and \"%s\" is dropped.\n",
+			inst, MAX_DEV_BODY_NODES, model, nexttok);
+	   }
+	   else if ((hasparams == 0) && (model[0] != '\0')
+			&& (nbody < MAX_DEV_BODY_NODES)) {
+	      /* A SECOND bare token, ahead of any key=value parameter, means	*/
+	      /* the token already taken as the model name was in fact another	*/
+	      /* device node:  a semiconductor resistor may carry a body/bulk	*/
+	      /* terminal ahead of its model, as in			*/
+	      /*								*/
+	      /*    R1 plus minus sub rppd w=0.5u l=76.8u			*/
+	      /*								*/
+	      /* Shift the earlier token into the node list and take this one	*/
+	      /* as the model.  Before this, the bulk node BECAME the model	*/
+	      /* name and the real model name was dropped without a word, so	*/
+	      /* every per-device rule a PDK setup file declares for the	*/
+	      /* device (permute, series/parallel, tolerance, delete) bound to	*/
+	      /* nothing.  See test/spice_bulk_terminal_device.		*/
+	      strncpy(rbody[nbody], model, MAX_STR_LEN-1);
+	      rbody[nbody][MAX_STR_LEN-1] = '\0';
+	      if (LookupObject(rbody[nbody], CurrentCell) == NULL)
+		 Node(rbody[nbody]);
+	      nbody++;
+	      snprintf(model, MAX_STR_LEN-1, "%s", nexttok);
+	   }
 	}
 
 	if (model[0] != '\0')
@@ -1262,13 +1350,15 @@ skip_ends:
 	      CellDef(model, filenum);
 	      Port("end_a");
 	      Port("end_b");
+	      for (bi = 0; bi < nbody; bi++)
+		 Port(body_port_name(bi));
 	      PropertyValue(model, filenum, "value", 0.01, 0.0);
 	      PropertyInteger(model, filenum, "M", 0, 1);
-	      SetClass(CLASS_RES);
+	      SetClass((nbody == 0) ? CLASS_RES : CLASS_RES3);
               EndCell();
 	      ReopenCellDef((*CellStackPtr)->cellname, filenum);	/* Reopen */
 	   }
-           else if (CountPorts(model, filenum) != 2) {
+           else if (CountPorts(model, filenum) != 2 + nbody) {
 	      /* Modeled device:  Make sure it has the right number of ports */
 	      Fprintf(stderr, "Device \"%s\" has wrong number of ports for a "
 			"resistor.\n", model);
@@ -1281,7 +1371,9 @@ skip_ends:
 
 	snprintf(instname, MAX_STR_LEN-1, "%s:%s", model, inst);
 	if (usemodel)
-	   Cell(instname, model, rtop, rbot);
+	   Cell(instname, model, rtop, rbot,
+			(nbody > 0) ? rbody[0] : (char *)NULL,
+			(nbody > 1) ? rbody[1] : (char *)NULL, (char *)NULL);
 	else
            Res((*CellStackPtr)->cellname, instname, rtop, rbot);
 	pobj = LinkProperties(model, kvlist);

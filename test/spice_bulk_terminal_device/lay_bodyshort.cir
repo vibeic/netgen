@@ -1,0 +1,7 @@
+* Layout side with the resistor's body terminal shorted to its own end_b
+* instead of tied to the substrate net.  Both ends are wired exactly as the
+* schematic wires them; only the third terminal differs.
+.subckt dut a b sub
+R$1 a b b resmod w=0.5u l=76.8u m=1
+C$2 a b sub capmod w=10u l=10u m=1
+.ends dut
