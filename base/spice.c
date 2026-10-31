@@ -1291,17 +1291,36 @@ skip_ends:
 	/* sure that this does not start the list of parameters.	*/
 
 	model[0] = '\0';
-	if ((nexttok != NULL) && ((eqptr = strchr(nexttok, '=')) == NULL))
-	   snprintf(model, MAX_STR_LEN-1, "%s", nexttok);
 
-	/* Any other device properties? */
+	/* Process the current token too:  after a numeric resistance it may */
+	/* be the CDL body terminal ($SUB=node), rather than a model name.  */
         while (nexttok != NULL) {
-	   SpiceTokNoNewline();
-	   if ((nexttok == NULL) || (nexttok[0] == '\0')) break;
 	   if ((eqptr = strchr(nexttok, '=')) != NULL) {
 	      *eqptr = '\0';
-	       AddProperty(&kvlist, nexttok, eqptr + 1);
-	       hasparams = 1;
+	      if (matchnocase(nexttok, "$SUB")) {
+		 /* CDL names a single body node, not a device property. */
+		 if (nbody != 0 || eqptr[1] == '\0'
+			|| strlen(eqptr + 1) >= MAX_STR_LEN
+			|| strchr(eqptr + 1, '=') != NULL
+			|| !strncmp(eqptr + 1, "$[", 2)) {
+		    Fprintf(stderr, "Invalid $SUB body terminal for resistor \"%s\".\n",
+				inst);
+		    goto baddevice;
+		 }
+		 snprintf(rbody[nbody], MAX_STR_LEN, "%s", eqptr + 1);
+		 if (LookupObject(rbody[nbody], CurrentCell) == NULL)
+		    Node(rbody[nbody]);
+		 nbody++;
+	      }
+	      else {
+		 AddProperty(&kvlist, nexttok, eqptr + 1);
+		 hasparams = 1;
+	      }
+	   }
+	   else if (matchnocase(nexttok, "$SUB")) {
+	      Fprintf(stderr, "Missing '=' for $SUB body terminal of resistor \"%s\".\n",
+			inst);
+	      goto baddevice;
 	   }
 	   else if (!strncmp(nexttok, "$[", 2)) {
 	      // Support for CDL modeled resistor format
@@ -1312,6 +1331,9 @@ skip_ends:
 	   else if (StringIsValueOrExpression(nexttok)) {
 		// Suport for value passed to modeled resistor
 	        AddProperty(&kvlist, "value", nexttok);
+	   }
+	   else if (model[0] == '\0') {
+	      snprintf(model, MAX_STR_LEN-1, "%s", nexttok);
 	   }
 	   else if ((hasparams == 0) && (model[0] != '\0')
 			&& (nbody >= MAX_DEV_BODY_NODES)) {
@@ -1342,6 +1364,7 @@ skip_ends:
 	      nbody++;
 	      snprintf(model, MAX_STR_LEN-1, "%s", nexttok);
 	   }
+	   SpiceTokNoNewline();
 	}
 
 	if (model[0] != '\0')
@@ -1366,8 +1389,14 @@ skip_ends:
            }
 	   usemodel = 1;
 	}
-	else
+	else {
+	   if (nbody != 0) {
+	      Fprintf(stderr, "Missing model for resistor \"%s\" with $SUB body terminal.\n",
+			inst);
+	      goto baddevice;
+	   }
 	   strcpy(model, "r");		/* Use default resistor model */
+	}
 
 	snprintf(instname, MAX_STR_LEN-1, "%s:%s", model, inst);
 	if (usemodel)
@@ -2058,6 +2087,9 @@ skip_ends:
     continue;
 
 baddevice:
+    /* A rejected device must not donate its properties to the next one. */
+    DeleteProperties(&kvlist);
+    SpiceSkipNewLine();
     Fprintf(stderr, "Badly formed line in input.\n");
   }
 
