@@ -1151,51 +1151,53 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
       }
    }
 
-   # With -yosys, have yosys elaborate the verilog netlists read here
-   if {$doyosys} {
-      set saveyosys $netgen::yosys_use
-      set netgen::yosys_use 2
-   }
+   # -yosys overrides the saved policy only for files read by this call.
+   set saveyosys $netgen::yosys_use
+   set force1 0
+   set force2 0
+   try {
+      if {$doyosys} {set netgen::yosys_use 2}
 
-   # Allow name1 or name2 to be a list of {filename cellname},
-   # A single <filename>, or any valid_cellname form if the
-   # file has already been read.
+      # Allow name1 or name2 to be a list of {filename cellname},
+      # A single <filename>, or any valid_cellname form if the
+      # file has already been read.
 
-   if {[catch {set flist1 [canonical $name1]}]} {
-      if {[llength $name1] == 2} {
-         set file1 [lindex $name1 0]
-         set cell1 [lindex $name1 1]
+      if {[catch {set flist1 [canonical $name1]}]} {
+         if {[llength $name1] == 2} {
+            set file1 [lindex $name1 0]
+            set cell1 [lindex $name1 1]
+         } else {
+            set file1 $name1
+            set cell1 $name1
+         }
+         puts stdout "Reading netlist file $file1 for $name1"
+         set fnum1 [netgen::readnet $file1]
+         set force1 $doyosys
       } else {
-         set file1 $name1
-         set cell1 $name1
+         set cell1 [lindex $flist1 0]
+         set fnum1 [lindex $flist1 1]
+         set flist1 [canonical $fnum1]
+         set file1 [lindex $flist1 0]
       }
-      puts stdout "Reading netlist file $file1 for $name1"
-      set fnum1 [netgen::readnet $file1]
-   } else {
-      set cell1 [lindex $flist1 0]
-      set fnum1 [lindex $flist1 1]
-      set flist1 [canonical $fnum1]
-      set file1 [lindex $flist1 0]
-   }
 
-   if {[catch {set flist2 [canonical $name2]}]} {
-      if {[llength $name2] == 2} {
-         set file2 [lindex $name2 0]
-         set cell2 [lindex $name2 1]
+      if {[catch {set flist2 [canonical $name2]}]} {
+         if {[llength $name2] == 2} {
+            set file2 [lindex $name2 0]
+            set cell2 [lindex $name2 1]
+         } else {
+            set file2 $name2
+            set cell2 $name2
+         }
+         puts stdout "Reading netlist file $file2 for $name2"
+         set fnum2 [netgen::readnet $file2]
+         set force2 $doyosys
       } else {
-         set file2 $name2
-         set cell2 $name2
+         set cell2 [lindex $flist2 0]
+         set fnum2 [lindex $flist2 1]
+         set flist2 [canonical $fnum2]
+         set file2 [lindex $flist2 0]
       }
-      puts stdout "Reading netlist file $file2 for $name2"
-      set fnum2 [netgen::readnet $file2]
-   } else {
-      set cell2 [lindex $flist2 0]
-      set fnum2 [lindex $flist2 1]
-      set flist2 [canonical $fnum2]
-      set file2 [lindex $flist2 0]
-   }
-
-   if {$doyosys} {
+   } finally {
       set netgen::yosys_use $saveyosys
    }
 
@@ -1290,8 +1292,16 @@ proc netgen::lvs { name1 name2 {setupfile setup.tcl} {logfile comp.out} args} {
    # Resolve parameters passed to subcircuits.  A subcircuit that is
    # instanced with more than one set of parameters is copied, one copy
    # for each set;  the copies are listed in the log file (see below).
-   set elab1 [netgen::elaborate $fnum1]
-   set elab2 [netgen::elaborate $fnum2]
+   # The external frontend runs here, not during readnet.  Keep the
+   # per-file override in force when elaborating newly read files.
+   try {
+      set netgen::yosys_use [expr {$force1 ? 2 : $saveyosys}]
+      set elab1 [netgen::elaborate $fnum1]
+      set netgen::yosys_use [expr {$force2 ? 2 : $saveyosys}]
+      set elab2 [netgen::elaborate $fnum2]
+   } finally {
+      set netgen::yosys_use $saveyosys
+   }
 
    netgen::compare assign "$fnum1 $cell1" "$fnum2 $cell2"
 
