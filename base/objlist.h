@@ -34,6 +34,13 @@
 				/* accept a global whose NODE is already	*/
 				/* corresponded by the connectivity partition	*/
 				/* even when its NAME was renamed by extraction.*/
+#define PIN_POSITIONAL	4	/* Use in object list (first pin of an instance) to */
+			/* flag an instance whose pins were connected in	  */
+			/* order (SPICE) to a cell whose pin order was not  */
+			/* known (a placeholder made from a verilog	  */
+			/* instance, which names its pins)		  */
+			/* vibeic: bit 4, not upstream's 2, which our fork	  */
+			/* already uses for PORT_GLOBAL in this same word.  */
 
 /* Lists of device properties.  Order is defined at the time of	*/
 /* the cell definition; values are sorted at the time instances	*/
